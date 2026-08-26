@@ -1,0 +1,6 @@
+{
+  "name": "ระบบติดตามงานตกแต่งร้านค้าสาขา",
+  "description": "ระบบติดตามและบริหารจัดการงานตกแต่งร้านค้าของผู้เช่าแยกตามสาขา พร้อมระบบคลังอัปโหลดจัดเก็บและตรวจสอบไฟล์ตรวจแบบ (PDF/DWG/Docs) และ Dashboard สรุปความก้าวหน้า",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
