@@ -1,37 +1,39 @@
 import { Branch, StoreFitting, User, DrawingDocument } from '../types';
+import {
+  GOOGLE_OAUTH_SCOPES_LIST,
+  GoogleAuthExpiredError,
+  clearCachedGoogleToken,
+  getGoogleAccessToken,
+  signInWithGoogle,
+  signOutGoogle,
+} from './firebaseAuth';
+import {
+  ensureDriveFolders,
+  findSpreadsheetByName,
+  getDriveFolderUrl,
+  getMimeTypeForFile,
+  clearStoredDriveFolders,
+} from './googleDriveService';
 
-declare global {
-  interface Window {
-    google?: {
-      accounts: {
-        oauth2: {
-          initTokenClient: (config: {
-            client_id: string;
-            scope: string;
-            callback: (response: { access_token?: string; error?: string; expires_in?: number }) => void;
-            error_callback?: (err: any) => void;
-          }) => {
-            requestAccessToken: (options?: { prompt?: string }) => void;
-          };
-        };
-      };
-    };
-  }
-}
+// Preserve combined OAuth scopes for Sheets + Drive (.pdf, .jpg, .png, .heic) + Profile
+export const GOOGLE_OAUTH_SCOPES = GOOGLE_OAUTH_SCOPES_LIST.join(' ');
+export const MASTER_SPREADSHEET_TITLE = 'CPN Fit Out Tracker - Central Database (Online)';
 
-// Config constants
-export const GOOGLE_OAUTH_CLIENT_ID = '341203159679-qpkn8hr82bcrsu8pck9uufcfjssktj54.apps.googleusercontent.com';
-export const GOOGLE_OAUTH_SCOPES = [
-  'https://www.googleapis.com/auth/spreadsheets',
-  'https://www.googleapis.com/auth/drive.file',
-  'https://www.googleapis.com/auth/userinfo.email',
-  'https://www.googleapis.com/auth/userinfo.profile',
-].join(' ');
-
-const LS_TOKEN_KEY = 'cpn_google_access_token_v1';
-const LS_TOKEN_EXPIRES_KEY = 'cpn_google_token_expires_v1';
 const LS_SPREADSHEET_ID_KEY = 'cpn_google_spreadsheet_id_v1';
 const LS_USER_PROFILE_KEY = 'cpn_google_user_profile_v1';
+
+// Required tabs in the Google Sheets database
+const REQUIRED_SHEETS: Array<{
+  title: string;
+  tabColor: { red: number; green: number; blue: number };
+}> = [
+  { title: 'Users', tabColor: { red: 0.96, green: 0.65, blue: 0.14 } },
+  { title: 'Stores', tabColor: { red: 0.16, green: 0.5, blue: 0.95 } },
+  { title: 'Branches', tabColor: { red: 0.1, green: 0.74, blue: 0.61 } },
+  { title: 'Documents', tabColor: { red: 0.65, green: 0.33, blue: 0.96 } },
+  { title: 'MediaFiles', tabColor: { red: 0.92, green: 0.28, blue: 0.6 } },
+  { title: 'SyncLog', tabColor: { red: 0.45, green: 0.53, blue: 0.64 } },
+];
 
 export interface GoogleUserProfile {
   email: string;
@@ -44,6 +46,8 @@ export interface SyncResult {
   message: string;
   spreadsheetId?: string;
   spreadsheetUrl?: string;
+  driveFolderId?: string;
+  driveFolderUrl?: string;
   syncedAt?: string;
   data?: {
     branches?: Branch[];
@@ -53,39 +57,34 @@ export interface SyncResult {
   };
 }
 
-// 1. Get stored or active Access Token
+// 1. In-memory access token getter (never persisted in localStorage)
 export const getStoredAccessToken = (): string | null => {
-  const token = localStorage.getItem(LS_TOKEN_KEY);
-  const expiresAt = localStorage.getItem(LS_TOKEN_EXPIRES_KEY);
-  if (!token || !expiresAt) return null;
-
-  const expTime = parseInt(expiresAt, 10);
-  if (Date.now() > expTime - 60000) {
-    // Expired or about to expire in 1 minute
-    localStorage.removeItem(LS_TOKEN_KEY);
-    localStorage.removeItem(LS_TOKEN_EXPIRES_KEY);
-    return null;
-  }
-  return token;
-};
-
-export const saveAccessToken = (token: string, expiresInSeconds: number = 3500) => {
-  localStorage.setItem(LS_TOKEN_KEY, token);
-  localStorage.setItem(LS_TOKEN_EXPIRES_KEY, (Date.now() + expiresInSeconds * 1000).toString());
+  return getGoogleAccessToken();
 };
 
 export const clearGoogleAuth = () => {
-  localStorage.removeItem(LS_TOKEN_KEY);
-  localStorage.removeItem(LS_TOKEN_EXPIRES_KEY);
+  void signOutGoogle();
   localStorage.removeItem(LS_USER_PROFILE_KEY);
+  clearStoredDriveFolders();
 };
 
 export const getStoredSpreadsheetId = (): string | null => {
-  return localStorage.getItem(LS_SPREADSHEET_ID_KEY);
+  const id = localStorage.getItem(LS_SPREADSHEET_ID_KEY);
+  // Ignore legacy placeholder id
+  if (!id || id === 'cpn-fitout-central-db-master') return null;
+  return id;
 };
 
 export const saveSpreadsheetId = (id: string) => {
-  localStorage.setItem(LS_SPREADSHEET_ID_KEY, id);
+  localStorage.setItem(LS_SPREADSHEET_ID_KEY, id.trim());
+};
+
+export const clearSpreadsheetId = () => {
+  localStorage.removeItem(LS_SPREADSHEET_ID_KEY);
+};
+
+export const saveUserProfile = (profile: GoogleUserProfile) => {
+  localStorage.setItem(LS_USER_PROFILE_KEY, JSON.stringify(profile));
 };
 
 export const getStoredUserProfile = (): GoogleUserProfile | null => {
@@ -104,68 +103,124 @@ export const getSpreadsheetUrl = (spreadsheetId?: string | null): string => {
   return `https://docs.google.com/spreadsheets/d/${id}/edit`;
 };
 
-// 2. Request Google OAuth Token Client (Client-Side GIS)
-export const requestGoogleLogin = (): Promise<{ accessToken: string; userProfile: GoogleUserProfile }> => {
-  return new Promise((resolve, reject) => {
-    if (!window.google?.accounts?.oauth2) {
-      reject(new Error('Google Identity Services SDK ยังโหลดไม่เสร็จสิ้น กรุณารอสักครู่แล้วลองใหม่'));
-      return;
-    }
-
-    try {
-      const tokenClient = window.google.accounts.oauth2.initTokenClient({
-        client_id: GOOGLE_OAUTH_CLIENT_ID,
-        scope: GOOGLE_OAUTH_SCOPES,
-        callback: async (tokenResponse) => {
-          if (tokenResponse.error) {
-            reject(new Error(`Google Authentication Error: ${tokenResponse.error}`));
-            return;
-          }
-          if (tokenResponse.access_token) {
-            saveAccessToken(tokenResponse.access_token, tokenResponse.expires_in || 3500);
-
-            // Fetch Google User Profile
-            try {
-              const profileRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                headers: { Authorization: `Bearer ${tokenResponse.access_token}` },
-              });
-              let profile: GoogleUserProfile = {
-                email: 'connected.user@google.com',
-                name: 'Google User',
-              };
-              if (profileRes.ok) {
-                const profileData = await profileRes.json();
-                profile = {
-                  email: profileData.email || '',
-                  name: profileData.name || profileData.email || 'Google User',
-                  picture: profileData.picture || '',
-                };
-                localStorage.setItem(LS_USER_PROFILE_KEY, JSON.stringify(profile));
-              }
-              resolve({ accessToken: tokenResponse.access_token, userProfile: profile });
-            } catch {
-              resolve({
-                accessToken: tokenResponse.access_token,
-                userProfile: { email: 'user@google.com', name: 'Google Connected' },
-              });
-            }
-          } else {
-            reject(new Error('ไม่ได้รับ Access Token จาก Google'));
-          }
-        },
-        error_callback: (err) => {
-          reject(err);
-        },
-      });
-
-      tokenClient.requestAccessToken({ prompt: '' });
-    } catch (err) {
-      reject(err);
-    }
-  });
+// Keep cell payload safely under Google Sheets' 50,000-character cell limit
+const safeCellValue = (val?: string | null): string => {
+  if (!val) return '';
+  if (val.length > 45000) {
+    // Strip oversized inline base64 strings (real files live in Google Drive)
+    return '';
+  }
+  return val;
 };
 
-// 3. Search or Create Master Database Google Sheet
+const getFileExtension = (fileName?: string): string => {
+  if (!fileName || !fileName.includes('.')) return '';
+  return '.' + fileName.split('.').pop()!.toLowerCase();
+};
+
+const handleSheetsAuthStatus = (res: Response) => {
+  if (res.status === 401) {
+    clearCachedGoogleToken();
+    throw new GoogleAuthExpiredError();
+  }
+};
+
+// 2. Request Google Sign-In via Firebase Auth Popup (client-side only)
+export const requestGoogleLogin = async (): Promise<{
+  accessToken: string;
+  userProfile: GoogleUserProfile;
+}> => {
+  const { user, accessToken } = await signInWithGoogle();
+  const profile: GoogleUserProfile = {
+    email: user.email || '',
+    name: user.displayName || user.email || 'Google User',
+    picture: user.photoURL || undefined,
+  };
+  saveUserProfile(profile);
+  return { accessToken, userProfile: profile };
+};
+
+// Ensure all required tabs exist on an existing spreadsheet
+export const ensureRequiredSheets = async (
+  accessToken: string,
+  spreadsheetId: string
+): Promise<string[]> => {
+  const metaRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties(sheetId,title,gridProperties.columnCount)`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  handleSheetsAuthStatus(metaRes);
+
+  if (!metaRes.ok) {
+    const errText = await metaRes.text();
+    throw new Error(`ไม่สามารถตรวจสอบโครงสร้าง Google Sheet ได้: ${errText}`);
+  }
+
+  const meta = await metaRes.json();
+  const sheetsMeta: any[] = meta.sheets || [];
+  const existingTitles: string[] = sheetsMeta
+    .map((s: any) => s?.properties?.title)
+    .filter(Boolean);
+
+  const missingSheets = REQUIRED_SHEETS.filter(
+    (req) => !existingTitles.includes(req.title)
+  );
+
+  const requests: any[] = missingSheets.map((s) => ({
+    addSheet: {
+      properties: {
+        title: s.title,
+        tabColor: s.tabColor,
+        gridProperties: {
+          columnCount: s.title === 'Stores' ? 35 : 26,
+          rowCount: 1000,
+        },
+      },
+    },
+  }));
+
+  // Ensure existing Stores tab has enough columns for A:AG (previousProgress columns)
+  const storesSheet = sheetsMeta.find((s: any) => s?.properties?.title === 'Stores');
+  const storesCols = storesSheet?.properties?.gridProperties?.columnCount ?? 26;
+  if (storesSheet && storesCols < 35) {
+    requests.push({
+      updateSheetProperties: {
+        properties: {
+          sheetId: storesSheet.properties.sheetId,
+          gridProperties: {
+            columnCount: 35,
+          },
+        },
+        fields: 'gridProperties.columnCount',
+      },
+    });
+  }
+
+  if (requests.length > 0) {
+    const addRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ requests }),
+      }
+    );
+    handleSheetsAuthStatus(addRes);
+    if (!addRes.ok) {
+      const errText = await addRes.text();
+      throw new Error(`ไม่สามารถอัปเดตโครงสร้างตารางข้อมูลใน Google Sheet ได้: ${errText}`);
+    }
+  }
+
+  return [...existingTitles, ...missingSheets.map((s) => s.title)];
+};
+
+// 3. Find, Link, or Create Master Database Google Sheet + Drive Folders
 export const findOrCreateMasterSpreadsheet = async (
   accessToken: string,
   initialData: {
@@ -173,29 +228,66 @@ export const findOrCreateMasterSpreadsheet = async (
     stores: StoreFitting[];
     users: User[];
     documents: DrawingDocument[];
-  }
-): Promise<{ spreadsheetId: string; spreadsheetUrl: string; isNew: boolean }> => {
-  // Check if we have a valid saved spreadsheet ID
-  const savedId = getStoredSpreadsheetId();
-  if (savedId) {
+  },
+  preferredSpreadsheetId?: string | null
+): Promise<{
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  driveFolderId: string;
+  driveFolderUrl: string;
+  isNew: boolean;
+}> => {
+  // Always ensure Drive folders for .pdf, .jpg, .png, .heic storage exist
+  const folders = await ensureDriveFolders(accessToken);
+  const driveFolderId = folders.rootFolderId;
+  const driveFolderUrl = getDriveFolderUrl(driveFolderId) || 'https://drive.google.com';
+
+  // 3a. Try explicit preferred ID or saved spreadsheet ID
+  const candidateId = preferredSpreadsheetId?.trim() || getStoredSpreadsheetId();
+  if (candidateId) {
     try {
-      const checkRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${savedId}?fields=spreadsheetId,properties.title`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
+      const checkRes = await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${candidateId}?fields=spreadsheetId,properties.title`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        }
+      );
+      handleSheetsAuthStatus(checkRes);
       if (checkRes.ok) {
+        saveSpreadsheetId(candidateId);
+        await ensureRequiredSheets(accessToken, candidateId);
         return {
-          spreadsheetId: savedId,
-          spreadsheetUrl: getSpreadsheetUrl(savedId),
+          spreadsheetId: candidateId,
+          spreadsheetUrl: getSpreadsheetUrl(candidateId),
+          driveFolderId,
+          driveFolderUrl,
           isNew: false,
         };
       }
     } catch (e) {
-      console.warn('Existing spreadsheet check error, creating new one...', e);
+      if (e instanceof GoogleAuthExpiredError) throw e;
+      console.warn('Existing spreadsheet check error:', e);
     }
   }
 
-  // Create new Master Spreadsheet
-  const title = 'CPN Fit Out Tracker - Central Database (Online)';
+  // 3b. Search Drive for an existing master sheet created by this app
+  const existingDriveSheetId = await findSpreadsheetByName(
+    accessToken,
+    MASTER_SPREADSHEET_TITLE
+  );
+  if (existingDriveSheetId) {
+    saveSpreadsheetId(existingDriveSheetId);
+    await ensureRequiredSheets(accessToken, existingDriveSheetId);
+    return {
+      spreadsheetId: existingDriveSheetId,
+      spreadsheetUrl: getSpreadsheetUrl(existingDriveSheetId),
+      driveFolderId,
+      driveFolderUrl,
+      isNew: false,
+    };
+  }
+
+  // 3c. Create new Master Spreadsheet with all 6 tables
   const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
     method: 'POST',
     headers: {
@@ -204,19 +296,23 @@ export const findOrCreateMasterSpreadsheet = async (
     },
     body: JSON.stringify({
       properties: {
-        title,
+        title: MASTER_SPREADSHEET_TITLE,
         locale: 'th_TH',
         autoRecalc: 'ON_CHANGE',
       },
-      sheets: [
-        { properties: { title: 'Users', tabColor: { red: 0.96, green: 0.65, blue: 0.14 } } },
-        { properties: { title: 'Stores', tabColor: { red: 0.16, green: 0.5, blue: 0.95 } } },
-        { properties: { title: 'Branches', tabColor: { red: 0.1, green: 0.74, blue: 0.61 } } },
-        { properties: { title: 'Documents', tabColor: { red: 0.65, green: 0.33, blue: 0.96 } } },
-        { properties: { title: 'SyncLog', tabColor: { red: 0.45, green: 0.53, blue: 0.64 } } },
-      ],
+      sheets: REQUIRED_SHEETS.map((s) => ({
+        properties: {
+          title: s.title,
+          tabColor: s.tabColor,
+          gridProperties: {
+            columnCount: s.title === 'Stores' ? 35 : 26,
+            rowCount: 1000,
+          },
+        },
+      })),
     }),
   });
+  handleSheetsAuthStatus(createRes);
 
   if (!createRes.ok) {
     const errorText = await createRes.text();
@@ -224,15 +320,17 @@ export const findOrCreateMasterSpreadsheet = async (
   }
 
   const sheetData = await createRes.json();
-  const spreadsheetId = sheetData.spreadsheetId;
+  const spreadsheetId = sheetData.spreadsheetId as string;
   saveSpreadsheetId(spreadsheetId);
 
-  // Initialize all sheets with tables, headers and initial data
+  // Initialize all sheets with headers and initial rows
   await writeFullDatabaseToSheets(accessToken, spreadsheetId, initialData);
 
   return {
     spreadsheetId,
     spreadsheetUrl: getSpreadsheetUrl(spreadsheetId),
+    driveFolderId,
+    driveFolderUrl,
     isNew: true,
   };
 };
@@ -248,7 +346,9 @@ export const writeFullDatabaseToSheets = async (
     documents: DrawingDocument[];
   }
 ): Promise<void> => {
-  // Format 1: Users
+  await ensureRequiredSheets(accessToken, spreadsheetId);
+
+  // Format 1: Users (A:Q)
   const userHeaders = [
     'ID',
     'Username',
@@ -272,7 +372,7 @@ export const writeFullDatabaseToSheets = async (
   const userRows = data.users.map((u) => [
     u.id || '',
     u.username || '',
-    u.password || (u.role === 'admin' ? 'fitout1234' : '1234'),
+    u.password || (u.role === 'admin' ? 'admin1234' : '1234'),
     u.name || '',
     u.role || 'branch_staff',
     u.branchId || '',
@@ -283,13 +383,13 @@ export const writeFullDatabaseToSheets = async (
     u.phone || '',
     u.email || '',
     u.lineId || '',
-    u.avatar || '',
+    safeCellValue(u.avatar),
     u.status || 'active',
     u.notes || '',
     u.createdAt || new Date().toISOString().split('T')[0],
   ]);
 
-  // Format 2: Stores
+  // Format 2: Stores (A:AG) — includes Drive file metadata & previousProgress snapshot
   const storeHeaders = [
     'ID',
     'BranchId',
@@ -312,6 +412,18 @@ export const writeFullDatabaseToSheets = async (
     'LastSubmittedAt',
     'Notes',
     'UpdatedAt',
+    'SitePhotoDriveFileId',
+    'SitePhotoDriveViewLink',
+    'SitePhotoFileName',
+    'SitePhotoMimeType',
+    'IsPartitionOpened',
+    'PartitionOpenedAt',
+    'Prev_Electrical_%',
+    'Prev_HVAC_%',
+    'Prev_Sanitary_%',
+    'Prev_OverallSystems_%',
+    'Prev_Architectural_%',
+    'Prev_SubmittedAt',
   ];
 
   const storeRows = data.stores.map((s) => {
@@ -323,6 +435,7 @@ export const writeFullDatabaseToSheets = async (
         s.progress.architectural) /
         5
     );
+    const photoLinkForSheet = s.sitePhotoDriveViewLink || safeCellValue(s.sitePhotoUrl);
     return [
       s.id || '',
       s.branchId || '',
@@ -341,14 +454,26 @@ export const writeFullDatabaseToSheets = async (
       s.contractorName || '',
       s.contractorPhone || '',
       s.reporterName || '',
-      s.sitePhotoUrl || '',
+      photoLinkForSheet,
       s.lastSubmittedAt || '',
       s.notes || '',
       s.updatedAt || new Date().toISOString().split('T')[0],
+      s.sitePhotoDriveFileId || '',
+      s.sitePhotoDriveViewLink || '',
+      s.sitePhotoFileName || '',
+      s.sitePhotoMimeType || '',
+      s.isPartitionOpened ? 'TRUE' : 'FALSE',
+      s.partitionOpenedAt || '',
+      s.previousProgress ? s.previousProgress.electrical : '',
+      s.previousProgress ? s.previousProgress.hvac : '',
+      s.previousProgress ? s.previousProgress.sanitary : '',
+      s.previousProgress ? s.previousProgress.overallSystems : '',
+      s.previousProgress ? s.previousProgress.architectural : '',
+      s.previousSubmittedAt || '',
     ];
   });
 
-  // Format 3: Branches
+  // Format 3: Branches (A:J)
   const branchHeaders = [
     'ID',
     'Code',
@@ -375,7 +500,7 @@ export const writeFullDatabaseToSheets = async (
     b.metrics.totalDecoratingShops ?? 0,
   ]);
 
-  // Format 4: Documents
+  // Format 4: Documents (A:V) — includes Drive metadata & MIME type (.pdf, .jpg, .png, .heic)
   const documentHeaders = [
     'ID',
     'StoreID',
@@ -395,6 +520,10 @@ export const writeFullDatabaseToSheets = async (
     'InspectorComments',
     'ApprovalDate',
     'ApprovedBy',
+    'MimeType',
+    'DriveFileId',
+    'DriveViewLink',
+    'DriveDownloadLink',
   ];
 
   const documentRows = data.documents.map((d) => [
@@ -416,42 +545,140 @@ export const writeFullDatabaseToSheets = async (
     d.inspectorComments || '',
     d.approvalDate || '',
     d.approvedBy || '',
+    d.mimeType || getMimeTypeForFile(d.fileName),
+    d.driveFileId || '',
+    d.driveViewLink || '',
+    d.driveDownloadLink || '',
   ]);
 
-  // Format 5: SyncLog Entry
+  // Format 5: MediaFiles index (A:N) — consolidated index of all .pdf, .jpg, .png, .heic files
+  const mediaHeaders = [
+    'RecordID',
+    'Source',
+    'BranchID',
+    'StoreID',
+    'StoreName',
+    'FileName',
+    'Extension',
+    'MimeType',
+    'FileSize',
+    'Storage',
+    'DriveFileId',
+    'DriveViewLink',
+    'UploadedAt',
+    'UploadedBy',
+  ];
+
+  const docMediaRows = data.documents.map((d) => [
+    d.id || '',
+    'document',
+    d.branchId || '',
+    d.storeId || '',
+    d.storeName || '',
+    d.fileName || '',
+    getFileExtension(d.fileName),
+    d.mimeType || getMimeTypeForFile(d.fileName),
+    d.fileSize || '',
+    d.driveFileId ? 'Google Drive' : 'Metadata Only',
+    d.driveFileId || '',
+    d.driveViewLink || '',
+    `${d.uploadedAt || ''} ${d.uploadedTime || ''}`.trim(),
+    d.uploadedBy || '',
+  ]);
+
+  const photoMediaRows = data.stores
+    .filter((s) => s.sitePhotoDriveFileId || s.sitePhotoFileName || s.sitePhotoUrl)
+    .map((s) => {
+      const fName = s.sitePhotoFileName || `${s.storeName}_site_photo.jpg`;
+      return [
+        `photo-${s.id}`,
+        'site_photo',
+        s.branchId || '',
+        s.id || '',
+        s.storeName || '',
+        fName,
+        getFileExtension(fName),
+        s.sitePhotoMimeType || getMimeTypeForFile(fName),
+        '',
+        s.sitePhotoDriveFileId ? 'Google Drive' : 'Local Preview',
+        s.sitePhotoDriveFileId || '',
+        s.sitePhotoDriveViewLink || safeCellValue(s.sitePhotoUrl),
+        s.lastSubmittedAt || s.updatedAt || '',
+        s.reporterName || '',
+      ];
+    });
+
+  const mediaRows = [...docMediaRows, ...photoMediaRows];
+
+  // Format 6: SyncLog Entry
   const nowStr = new Date().toLocaleString('th-TH');
-  const syncLogHeaders = ['Timestamp', 'Action', 'StoresCount', 'BranchesCount', 'UsersCount', 'DocumentsCount', 'Status'];
+  const syncLogHeaders = [
+    'Timestamp',
+    'Action',
+    'StoresCount',
+    'BranchesCount',
+    'UsersCount',
+    'DocumentsCount',
+    'MediaFilesCount',
+    'Status',
+  ];
   const newSyncLogRow = [
     nowStr,
-    'Auto/Manual Sync to Cloud',
+    'Sync to Google Sheets & Drive',
     data.stores.length,
     data.branches.length,
     data.users.length,
     data.documents.length,
+    mediaRows.length,
     'SUCCESS',
   ];
 
-  // Batch Update Values to Google Sheets
+  // Clear existing rows first so deleted records do not linger in Sheets
+  const clearRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchClear`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        ranges: [
+          'Users!A1:Q1000',
+          'Stores!A1:AG1000',
+          'Branches!A1:J100',
+          'Documents!A1:V1000',
+          'MediaFiles!A1:N2000',
+        ],
+      }),
+    }
+  );
+  handleSheetsAuthStatus(clearRes);
+
   const updateData = [
     { range: 'Users!A1:Q1000', values: [userHeaders, ...userRows] },
-    { range: 'Stores!A1:U1000', values: [storeHeaders, ...storeRows] },
+    { range: 'Stores!A1:AG1000', values: [storeHeaders, ...storeRows] },
     { range: 'Branches!A1:J100', values: [branchHeaders, ...branchRows] },
-    { range: 'Documents!A1:R1000', values: [documentHeaders, ...documentRows] },
-    { range: 'SyncLog!A1:G1', values: [syncLogHeaders] },
+    { range: 'Documents!A1:V1000', values: [documentHeaders, ...documentRows] },
+    { range: 'MediaFiles!A1:N2000', values: [mediaHeaders, ...mediaRows] },
+    { range: 'SyncLog!A1:H1', values: [syncLogHeaders] },
   ];
 
-  // First, clear existing content if needed or directly batch update
-  const batchRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      valueInputOption: 'USER_ENTERED',
-      data: updateData,
-    }),
-  });
+  const batchRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        valueInputOption: 'USER_ENTERED',
+        data: updateData,
+      }),
+    }
+  );
+  handleSheetsAuthStatus(batchRes);
 
   if (!batchRes.ok) {
     const errText = await batchRes.text();
@@ -459,16 +686,19 @@ export const writeFullDatabaseToSheets = async (
   }
 
   // Append new row to SyncLog
-  await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/SyncLog!A2:G:append?valueInputOption=USER_ENTERED`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      values: [newSyncLogRow],
-    }),
-  }).catch((e) => console.warn('Could not append to SyncLog:', e));
+  await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/SyncLog!A2:H:append?valueInputOption=USER_ENTERED`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        values: [newSyncLogRow],
+      }),
+    }
+  ).catch((e) => console.warn('Could not append to SyncLog:', e));
 };
 
 // 5. Read Full Database from Sheets (Sync DOWN)
@@ -481,12 +711,22 @@ export const readFullDatabaseFromSheets = async (
   users: User[];
   documents: DrawingDocument[];
 }> => {
-  const ranges = ['Users!A1:Q1000', 'Stores!A1:U1000', 'Branches!A1:J100', 'Documents!A1:R1000'];
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&')}`;
+  await ensureRequiredSheets(accessToken, spreadsheetId);
+
+  const ranges = [
+    'Users!A1:Q1000',
+    'Stores!A1:AG1000',
+    'Branches!A1:J100',
+    'Documents!A1:V1000',
+  ];
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${ranges
+    .map((r) => `ranges=${encodeURIComponent(r)}`)
+    .join('&')}`;
 
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
+  handleSheetsAuthStatus(res);
 
   if (!res.ok) {
     const err = await res.text();
@@ -532,6 +772,9 @@ export const readFullDatabaseFromSheets = async (
     for (let i = 1; i < storeRaw.length; i++) {
       const r = storeRaw[i];
       if (!r[0] && !r[2]) continue;
+      const hasPrevProgress = [r[27], r[28], r[29], r[30], r[31]].some(
+        (v) => v !== undefined && v !== null && String(v).trim() !== ''
+      );
       parsedStores.push({
         id: r[0] || `store-${Date.now()}-${i}`,
         branchId: r[1] || 'CMA',
@@ -548,6 +791,16 @@ export const readFullDatabaseFromSheets = async (
           overallSystems: parseFloat(r[11]) || 0,
           architectural: parseFloat(r[12]) || 0,
         },
+        previousProgress: hasPrevProgress
+          ? {
+              electrical: parseFloat(r[27]) || 0,
+              hvac: parseFloat(r[28]) || 0,
+              sanitary: parseFloat(r[29]) || 0,
+              overallSystems: parseFloat(r[30]) || 0,
+              architectural: parseFloat(r[31]) || 0,
+            }
+          : undefined,
+        previousSubmittedAt: r[32] || undefined,
         contractorName: r[14] || '',
         contractorPhone: r[15] || '',
         reporterName: r[16] || undefined,
@@ -555,6 +808,12 @@ export const readFullDatabaseFromSheets = async (
         lastSubmittedAt: r[18] || undefined,
         notes: r[19] || '',
         updatedAt: r[20] || new Date().toISOString().split('T')[0],
+        sitePhotoDriveFileId: r[21] || undefined,
+        sitePhotoDriveViewLink: r[22] || undefined,
+        sitePhotoFileName: r[23] || undefined,
+        sitePhotoMimeType: r[24] || undefined,
+        isPartitionOpened: r[25] === 'TRUE' || r[25] === true,
+        partitionOpenedAt: r[26] || undefined,
         milestones: [],
       });
     }
@@ -610,6 +869,10 @@ export const readFullDatabaseFromSheets = async (
         inspectorComments: r[15] || undefined,
         approvalDate: r[16] || undefined,
         approvedBy: r[17] || undefined,
+        mimeType: r[18] || getMimeTypeForFile(r[5] || ''),
+        driveFileId: r[19] || undefined,
+        driveViewLink: r[20] || undefined,
+        driveDownloadLink: r[21] || undefined,
       });
     }
   }
@@ -635,9 +898,13 @@ export const checkOnlineAuthFromGoogleSheet = async (
   }
 
   try {
-    const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Users!A1:Q1000`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Users!A1:Q1000`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    handleSheetsAuthStatus(res);
 
     if (!res.ok) {
       return { success: false, message: 'ไม่สามารถอ่านข้อมูลผู้ใช้จาก Google Sheets ได้' };
@@ -656,14 +923,14 @@ export const checkOnlineAuthFromGoogleSheet = async (
       if (uName === cleanUsername) {
         const storedPass = (r[2] || '').trim();
         const role = r[4] === 'admin' ? 'admin' : 'branch_staff';
-        const expectedPass = storedPass || (role === 'admin' ? 'fitout1234' : '1234');
+        const expectedPass = storedPass || (role === 'admin' ? 'admin1234' : '1234');
 
         if (password !== undefined && password.trim() !== expectedPass) {
           return {
             success: false,
             message:
               role === 'admin'
-                ? 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน Admin เริ่มต้นคือ fitout1234)'
+                ? 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน Admin เริ่มต้นคือ admin1234)'
                 : 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน User เริ่มต้นคือ 1234)',
           };
         }
@@ -694,6 +961,9 @@ export const checkOnlineAuthFromGoogleSheet = async (
 
     return { success: false, message: 'ไม่พบบัญชีผู้ใช้นี้ใน Google Sheets Database' };
   } catch (err: any) {
-    return { success: false, message: err.message || 'เกิดข้อผิดพลาดในการตรวจสอบสิทธิ์ออนไลน์' };
+    return {
+      success: false,
+      message: err.message || 'เกิดข้อผิดพลาดในการตรวจสอบสิทธิ์ออนไลน์',
+    };
   }
 };

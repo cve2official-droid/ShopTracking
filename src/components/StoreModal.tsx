@@ -34,6 +34,10 @@ export const StoreModal: React.FC<StoreModalProps> = ({
   const [reporterName, setReporterName] = useState(currentUser?.name || 'สมชาย (เจ้าหน้าที่ OP)');
   const [reporterNameError, setReporterNameError] = useState(false);
   const [sitePhotoUrl, setSitePhotoUrl] = useState<string | undefined>(undefined);
+  const [sitePhotoDriveFileId, setSitePhotoDriveFileId] = useState<string | undefined>(undefined);
+  const [sitePhotoDriveViewLink, setSitePhotoDriveViewLink] = useState<string | undefined>(undefined);
+  const [sitePhotoFileName, setSitePhotoFileName] = useState<string | undefined>(undefined);
+  const [sitePhotoMimeType, setSitePhotoMimeType] = useState<string | undefined>(undefined);
   const [isPartitionOpened, setIsPartitionOpened] = useState<boolean>(false);
   const [partitionOpenedAt, setPartitionOpenedAt] = useState<string>('');
   const [partitionOpenedBy, setPartitionOpenedBy] = useState<string>('');
@@ -64,6 +68,10 @@ export const StoreModal: React.FC<StoreModalProps> = ({
       setContractorPhone(initialStore.contractorPhone || '');
       setNotes(initialStore.notes || '');
       setSitePhotoUrl(initialStore.sitePhotoUrl);
+      setSitePhotoDriveFileId(initialStore.sitePhotoDriveFileId);
+      setSitePhotoDriveViewLink(initialStore.sitePhotoDriveViewLink);
+      setSitePhotoFileName(initialStore.sitePhotoFileName);
+      setSitePhotoMimeType(initialStore.sitePhotoMimeType);
       setIsPartitionOpened(!!initialStore.isPartitionOpened);
       setPartitionOpenedAt(initialStore.partitionOpenedAt || '');
       setPartitionOpenedBy(initialStore.partitionOpenedBy || '');
@@ -90,6 +98,10 @@ export const StoreModal: React.FC<StoreModalProps> = ({
       setContractorPhone('');
       setNotes('');
       setSitePhotoUrl(undefined);
+      setSitePhotoDriveFileId(undefined);
+      setSitePhotoDriveViewLink(undefined);
+      setSitePhotoFileName(undefined);
+      setSitePhotoMimeType(undefined);
       setIsPartitionOpened(false);
       setPartitionOpenedAt('');
       setPartitionOpenedBy('');
@@ -177,6 +189,10 @@ export const StoreModal: React.FC<StoreModalProps> = ({
         progress: finalProgress,
         reporterName: reporterName.trim(),
         sitePhotoUrl,
+        sitePhotoDriveFileId,
+        sitePhotoDriveViewLink,
+        sitePhotoFileName,
+        sitePhotoMimeType,
         lastSubmittedAt: nowFormatted,
         isPartitionOpened,
         partitionOpenedAt: isPartitionOpened ? (partitionOpenedAt || nowFormatted) : undefined,
@@ -197,6 +213,10 @@ export const StoreModal: React.FC<StoreModalProps> = ({
         progress: finalProgress,
         reporterName: reporterName.trim(),
         sitePhotoUrl,
+        sitePhotoDriveFileId,
+        sitePhotoDriveViewLink,
+        sitePhotoFileName,
+        sitePhotoMimeType,
         lastSubmittedAt: nowFormatted,
         isPartitionOpened,
         partitionOpenedAt: isPartitionOpened ? nowFormatted : undefined,
@@ -555,6 +575,23 @@ export const StoreModal: React.FC<StoreModalProps> = ({
               <SitePhotoUploader
                 value={sitePhotoUrl}
                 onChange={setSitePhotoUrl}
+                driveViewLink={sitePhotoDriveViewLink}
+                fileName={sitePhotoFileName}
+                mimeType={sitePhotoMimeType}
+                storeNameHint={storeName}
+                onFileUploaded={(meta) => {
+                  if (meta) {
+                    setSitePhotoDriveFileId(meta.driveFileId);
+                    setSitePhotoDriveViewLink(meta.driveViewLink);
+                    setSitePhotoFileName(meta.fileName);
+                    setSitePhotoMimeType(meta.mimeType);
+                  } else {
+                    setSitePhotoDriveFileId(undefined);
+                    setSitePhotoDriveViewLink(undefined);
+                    setSitePhotoFileName(undefined);
+                    setSitePhotoMimeType(undefined);
+                  }
+                }}
                 label="แนบรูปถ่ายหน้างาน (.jpg, .png, .heic)"
               />
             </div>

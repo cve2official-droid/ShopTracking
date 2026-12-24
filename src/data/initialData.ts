@@ -516,7 +516,7 @@ export const DEMO_USERS: User[] = [
   {
     id: 'usr-admin',
     username: 'admin',
-    password: 'fitout1234',
+    password: 'admin1234',
     name: 'ผู้ดูแลระบบส่วนกลาง (Central Admin)',
     role: 'admin',
     position: 'Central Operations Director',

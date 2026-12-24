@@ -343,7 +343,7 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
       updateUser(editingUserId, {
         name: formData.name.trim(),
         username: formData.username.trim().toLowerCase(),
-        password: formData.password?.trim() || (formData.role === 'admin' ? 'fitout1234' : '1234'),
+        password: formData.password?.trim() || (formData.role === 'admin' ? 'admin1234' : '1234'),
         role: formData.role,
         branchId: formData.role === 'branch_staff' ? formData.branchId : undefined,
         position: formData.position.trim(),
@@ -366,7 +366,7 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
       const res = addUser({
         name: formData.name.trim(),
         username: formData.username.trim().toLowerCase(),
-        password: formData.password?.trim() || (formData.role === 'admin' ? 'fitout1234' : '1234'),
+        password: formData.password?.trim() || (formData.role === 'admin' ? 'admin1234' : '1234'),
         role: formData.role,
         branchId: formData.role === 'branch_staff' ? formData.branchId : undefined,
         position: formData.position.trim(),
@@ -1425,7 +1425,7 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
                         type="text"
                         value={formData.password}
                         onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                        placeholder={formData.role === 'admin' ? 'fitout1234' : '1234'}
+                        placeholder={formData.role === 'admin' ? 'admin1234' : '1234'}
                         className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:ring-2 focus:ring-amber-400 focus:outline-none"
                       />
                     </div>

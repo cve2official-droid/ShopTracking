@@ -1,6 +1,28 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { Branch, StoreFitting, User, WorkProgress, BranchMetrics, DrawingDocument, GoogleSheetsSyncConfig, GoogleSyncStatus } from '../types';
+import {
+  Branch,
+  StoreFitting,
+  User,
+  WorkProgress,
+  BranchMetrics,
+  DrawingDocument,
+  GoogleSheetsSyncConfig,
+} from '../types';
 import { INITIAL_BRANCHES, INITIAL_STORES, DEMO_USERS, INITIAL_DOCUMENTS } from '../data/initialData';
+import {
+  initGoogleAuth,
+  getGoogleAccessToken,
+  GoogleAuthExpiredError,
+} from '../services/firebaseAuth';
+import {
+  uploadFileToDrive,
+  deleteFileFromDrive,
+  getDriveFolderUrl,
+  getStoredDriveRootFolderId,
+  formatFileSize,
+  getMimeTypeForFile,
+  UploadedDriveFile,
+} from '../services/googleDriveService';
 import {
   getStoredAccessToken,
   getStoredSpreadsheetId,
@@ -11,11 +33,20 @@ import {
   findOrCreateMasterSpreadsheet,
   writeFullDatabaseToSheets,
   readFullDatabaseFromSheets,
-  checkOnlineAuthFromGoogleSheet,
   getSpreadsheetUrl,
+  MASTER_SPREADSHEET_TITLE,
 } from '../services/googleSheetsService';
 
-type ViewMode = 'all_in_one' | 'matrix' | 'analytics' | 'branch' | 'progress_input' | 'admin' | 'drawing_docs' | 'staff' | 'opened_stores';
+type ViewMode =
+  | 'all_in_one'
+  | 'matrix'
+  | 'analytics'
+  | 'branch'
+  | 'progress_input'
+  | 'admin'
+  | 'drawing_docs'
+  | 'staff'
+  | 'opened_stores';
 
 interface AppContextType {
   currentUser: User | null;
@@ -30,14 +61,19 @@ interface AppContextType {
   switchUser: (user: User) => void;
   setActiveView: (view: ViewMode) => void;
   setSelectedBranchId: (branchId: string) => void;
-  
-  // Google Sheets Cloud Database Sync
+
+  // Google Sheets & Drive Cloud Database Sync
   syncConfig: GoogleSheetsSyncConfig;
-  connectGoogleSheets: () => Promise<{ success: boolean; message: string }>;
+  connectGoogleSheets: (customSpreadsheetId?: string) => Promise<{ success: boolean; message: string; users?: User[] }>;
   disconnectGoogleSheets: () => void;
   syncWithGoogleSheets: (direction?: 'both' | 'push' | 'pull') => Promise<{ success: boolean; message: string }>;
   refreshLatestData: () => Promise<{ success: boolean; message: string }>;
   toggleAutoSync: () => void;
+  uploadFileToGoogleDrive: (
+    file: File,
+    targetFolder: 'documents' | 'photos',
+    meta?: { customFileName?: string; description?: string }
+  ) => Promise<UploadedDriveFile | null>;
 
   // User Management (Admin only)
   addUser: (user: Omit<User, 'id'>) => { success: boolean; message?: string };
@@ -49,21 +85,26 @@ interface AppContextType {
   updateStore: (id: string, store: Partial<StoreFitting>) => void;
   updateStoreProgress: (id: string, progress: WorkProgress) => void;
   deleteStore: (id: string) => void;
-  
+
   // Branch & Metrics Operations
   updateBranchMetrics: (branchId: string, metrics: Partial<BranchMetrics>) => void;
   addBranch: (branch: Omit<Branch, 'metrics'>) => void;
   updateBranch: (branchId: string, updated: Partial<Branch>) => void;
-  
+
   // Document Operations
-  addDocument: (doc: Omit<DrawingDocument, 'id' | 'uploadedAt' | 'uploadedTime'> & { uploadedAt?: string; uploadedTime?: string }) => void;
+  addDocument: (
+    doc: Omit<DrawingDocument, 'id' | 'uploadedAt' | 'uploadedTime'> & {
+      uploadedAt?: string;
+      uploadedTime?: string;
+    }
+  ) => void;
   updateDocument: (id: string, updated: Partial<DrawingDocument>) => void;
-  deleteDocument: (id: string) => void;
+  deleteDocument: (id: string, deleteFromDrive?: boolean) => Promise<void>;
 
   // Helper calculations
   getBranchStores: (branchId: string) => StoreFitting[];
   getBranchAverageProgress: (branchId: string) => number;
-  
+
   // Reset Data
   resetToInitialData: () => void;
 }
@@ -78,7 +119,6 @@ const LOCAL_STORAGE_KEY_CURRENT_USER = 'store_fitting_app_current_user_v1';
 const LOCAL_STORAGE_KEY_AUTOSYNC = 'cpn_google_autosync_v1';
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Load initial state from LocalStorage if available
   const [branches, setBranches] = useState<Branch[]>(() => {
     const saved = localStorage.getItem(LOCAL_STORAGE_KEY_BRANCHES);
     if (saved) {
@@ -98,7 +138,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [users, setUsers] = useState<User[]>(() => {
     const saved = localStorage.getItem(LOCAL_STORAGE_KEY_USERS);
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
+      try {
+        const parsed: User[] = JSON.parse(saved);
+        return parsed.map((u) =>
+          u.id === 'usr-admin' && (!u.password || u.password === 'fitout1234')
+            ? { ...u, password: 'admin1234' }
+            : u
+        );
+      } catch (e) { console.error(e); }
     }
     return DEMO_USERS;
   });
@@ -116,62 +163,141 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (saved) {
       try { return JSON.parse(saved); } catch (e) { console.error(e); }
     }
-    // Must login before accessing system
     return null;
   });
 
   const [activeView, setActiveView] = useState<ViewMode>('analytics');
   const [selectedBranchId, setSelectedBranchIdState] = useState<string>('ALL');
 
-  // Google Sheets Cloud Sync State (Always Online & Real-time Auto-Sync for Admin & Users)
+  // Truthful Google Sheets & Drive sync status — only connected when live OAuth token exists in memory
   const [syncConfig, setSyncConfig] = useState<GoogleSheetsSyncConfig>(() => {
     const token = getStoredAccessToken();
-    const spreadsheetId = getStoredSpreadsheetId() || 'cpn-fitout-central-db-master';
+    const spreadsheetId = getStoredSpreadsheetId();
+    const driveFolderId = getStoredDriveRootFolderId();
     const userProfile = getStoredUserProfile();
     const autoSyncSaved = localStorage.getItem(LOCAL_STORAGE_KEY_AUTOSYNC) !== 'false';
+    const isActuallyConnected = Boolean(token && spreadsheetId);
 
     return {
-      isConnected: true,
-      spreadsheetId: spreadsheetId,
+      isConnected: isActuallyConnected,
+      spreadsheetId,
       spreadsheetUrl: spreadsheetId ? getSpreadsheetUrl(spreadsheetId) : null,
-      spreadsheetTitle: 'CPN Fit Out Tracker - Central Database (Online Realtime)',
-      userEmail: userProfile?.email || 'central.database@cpn.co.th',
-      userName: userProfile?.name || 'CPN Central Cloud Sync',
-      lastSyncedAt: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
+      spreadsheetTitle: MASTER_SPREADSHEET_TITLE,
+      driveFolderId,
+      driveFolderUrl: getDriveFolderUrl(driveFolderId),
+      userEmail: isActuallyConnected ? userProfile?.email || null : null,
+      userName: isActuallyConnected ? userProfile?.name || null : null,
+      lastSyncedAt: null,
       autoSync: autoSyncSaved,
-      status: 'connected',
+      status: isActuallyConnected ? 'connected' : 'disconnected',
       errorMessage: null,
+      needsReauth: Boolean(spreadsheetId && !isActuallyConnected),
     };
   });
 
   const isSyncingRef = useRef(false);
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Sync in-memory Firebase Auth state
+  useEffect(() => {
+    const unsubscribe = initGoogleAuth(
+      (firebaseUser) => {
+        const spreadsheetId = getStoredSpreadsheetId();
+        const driveFolderId = getStoredDriveRootFolderId();
+        setSyncConfig((prev) => ({
+          ...prev,
+          isConnected: Boolean(spreadsheetId),
+          spreadsheetId,
+          spreadsheetUrl: spreadsheetId ? getSpreadsheetUrl(spreadsheetId) : prev.spreadsheetUrl,
+          driveFolderId,
+          driveFolderUrl: getDriveFolderUrl(driveFolderId) || prev.driveFolderUrl,
+          userEmail: firebaseUser.email || prev.userEmail,
+          userName: firebaseUser.displayName || prev.userName,
+          status: spreadsheetId ? 'connected' : 'disconnected',
+          needsReauth: false,
+        }));
+      },
+      () => {
+        const spreadsheetId = getStoredSpreadsheetId();
+        setSyncConfig((prev) => ({
+          ...prev,
+          isConnected: false,
+          status: 'disconnected',
+          needsReauth: Boolean(spreadsheetId),
+        }));
+      }
+    );
+    return unsubscribe;
+  }, []);
+
+  const handleAuthError = useCallback((err: unknown): string => {
+    if (err instanceof GoogleAuthExpiredError) {
+      setSyncConfig((prev) => ({
+        ...prev,
+        isConnected: false,
+        status: 'error',
+        needsReauth: true,
+        errorMessage: err.message,
+      }));
+      return err.message;
+    }
+    return err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการเชื่อมต่อ Google Sheets / Drive';
+  }, []);
 
   // Enforce selected branch based on role
   const setSelectedBranchId = (branchId: string) => {
     if (currentUser?.role === 'branch_staff' && currentUser.branchId) {
-      // Branch staff is restricted to their assigned branch
       setSelectedBranchIdState(currentUser.branchId);
     } else {
       setSelectedBranchIdState(branchId);
     }
   };
 
-  // Save changes to localStorage
+  // Safe localStorage persistence (strip oversized base64 data URLs to prevent QuotaExceededError)
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_BRANCHES, JSON.stringify(branches));
+    try {
+      localStorage.setItem(LOCAL_STORAGE_KEY_BRANCHES, JSON.stringify(branches));
+    } catch (e) {
+      console.warn('LocalStorage branches save warning:', e);
+    }
   }, [branches]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_STORES, JSON.stringify(stores));
+    try {
+      const compactStores = stores.map((s) => {
+        if (s.sitePhotoDriveFileId && s.sitePhotoUrl && s.sitePhotoUrl.startsWith('data:') && s.sitePhotoUrl.length > 100000) {
+          return { ...s, sitePhotoUrl: s.sitePhotoDriveViewLink || s.sitePhotoUrl };
+        }
+        return s;
+      });
+      localStorage.setItem(LOCAL_STORAGE_KEY_STORES, JSON.stringify(compactStores));
+    } catch (e) {
+      console.warn('LocalStorage stores save warning:', e);
+    }
   }, [stores]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_USERS, JSON.stringify(users));
+    try {
+      localStorage.setItem(LOCAL_STORAGE_KEY_USERS, JSON.stringify(users));
+    } catch (e) {
+      console.warn('LocalStorage users save warning:', e);
+    }
   }, [users]);
 
   useEffect(() => {
-    localStorage.setItem(LOCAL_STORAGE_KEY_DOCUMENTS, JSON.stringify(documents));
+    try {
+      // Keep Drive-backed metadata lightweight in localStorage
+      const compactDocs = documents.map((d) => {
+        if (d.driveFileId && d.fileDataUrl && d.fileDataUrl.length > 200000) {
+          const { fileDataUrl: _omitted, ...rest } = d;
+          return rest;
+        }
+        return d;
+      });
+      localStorage.setItem(LOCAL_STORAGE_KEY_DOCUMENTS, JSON.stringify(compactDocs));
+    } catch (e) {
+      console.warn('LocalStorage documents save warning:', e);
+    }
   }, [documents]);
 
   useEffect(() => {
@@ -185,6 +311,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [currentUser]);
 
+  // Upload a binary file (.pdf, .jpg, .png, .heic, etc.) to Google Drive
+  const uploadFileToGoogleDrive = useCallback(
+    async (
+      file: File,
+      targetFolder: 'documents' | 'photos',
+      meta?: { customFileName?: string; description?: string }
+    ): Promise<UploadedDriveFile | null> => {
+      const token = getGoogleAccessToken();
+      if (!token) {
+        return null;
+      }
+
+      try {
+        const uploaded = await uploadFileToDrive(token, file, {
+          targetFolder,
+          customFileName: meta?.customFileName,
+          description: meta?.description,
+        });
+        return uploaded;
+      } catch (err) {
+        const msg = handleAuthError(err);
+        throw new Error(msg);
+      }
+    },
+    [handleAuthError]
+  );
+
   // Google Sheets Sync Functions
   const syncWithGoogleSheets = useCallback(
     async (direction: 'both' | 'push' | 'pull' = 'both'): Promise<{ success: boolean; message: string }> => {
@@ -196,9 +349,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...prev,
           isConnected: false,
           status: 'disconnected',
-          errorMessage: 'กรุณาเชื่อมต่อบัญชี Google และสร้าง Google Sheets Database ก่อน',
+          needsReauth: true,
+          errorMessage: 'กรุณาเข้าสู่ระบบด้วย Google เพื่อเชื่อมต่อ Google Sheets และ Google Drive ก่อน',
         }));
-        return { success: false, message: 'Google Sheets ยังไม่พร้อมเชื่อมต่อ' };
+        return {
+          success: false,
+          message: 'กรุณากด "Sign in with Google" เพื่อเชื่อมต่อฐานข้อมูลก่อนซิงค์ข้อมูล',
+        };
       }
 
       if (isSyncingRef.current) {
@@ -207,10 +364,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       try {
         isSyncingRef.current = true;
-        setSyncConfig((prev) => ({ ...prev, status: 'syncing', errorMessage: null }));
+        setSyncConfig((prev) => ({ ...prev, status: 'syncing', errorMessage: null, needsReauth: false }));
 
-        if (direction === 'push') {
-          // Push local state to Google Sheets
+        if (direction === 'push' || direction === 'both') {
           await writeFullDatabaseToSheets(token, spreadsheetId, {
             branches,
             stores,
@@ -218,34 +374,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             documents,
           });
         } else if (direction === 'pull') {
-          // Pull from Google Sheets to local state
           const remoteData = await readFullDatabaseFromSheets(token, spreadsheetId);
           if (remoteData.branches.length > 0) setBranches(remoteData.branches);
           if (remoteData.stores.length > 0) setStores(remoteData.stores);
           if (remoteData.users.length > 0) setUsers(remoteData.users);
-          if (remoteData.documents.length > 0) setDocuments(remoteData.documents);
-        } else {
-          // Both: Push current latest state then verify
-          await writeFullDatabaseToSheets(token, spreadsheetId, {
-            branches,
-            stores,
-            users,
-            documents,
-          });
+          if (remoteData.documents.length > 0) {
+            setDocuments((prevDocs) => {
+              // Preserve temporary local fileDataUrl previews if IDs match
+              const localPreviewMap = new Map<string, string>();
+              prevDocs.forEach((pd) => {
+                if (pd.fileDataUrl) localPreviewMap.set(pd.id, pd.fileDataUrl);
+              });
+              return remoteData.documents.map((rd) => ({
+                ...rd,
+                fileDataUrl: localPreviewMap.get(rd.id) || rd.fileDataUrl,
+              }));
+            });
+          }
         }
 
-        const now = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const now = new Date().toLocaleTimeString('th-TH', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
         setSyncConfig((prev) => ({
           ...prev,
           isConnected: true,
           status: 'connected',
           lastSyncedAt: now,
           errorMessage: null,
+          needsReauth: false,
         }));
 
-        return { success: true, message: `ซิงค์ฐานข้อมูล Google Sheets เรียบร้อยแล้ว (${now})` };
-      } catch (err: any) {
-        const errMsg = err.message || 'เกิดข้อผิดพลาดในการซิงค์ Google Sheets';
+        return {
+          success: true,
+          message:
+            direction === 'pull'
+              ? `ดึงข้อมูลล่าสุดจาก Google Sheets เรียบร้อยแล้ว (${now})`
+              : `บันทึกข้อมูลและดัชนีไฟล์ไปยัง Google Sheets เรียบร้อยแล้ว (${now})`,
+        };
+      } catch (err) {
+        const errMsg = handleAuthError(err);
         setSyncConfig((prev) => ({
           ...prev,
           status: 'error',
@@ -256,48 +426,98 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isSyncingRef.current = false;
       }
     },
-    [branches, stores, users, documents]
+    [branches, stores, users, documents, handleAuthError]
   );
 
-  const connectGoogleSheets = async (): Promise<{ success: boolean; message: string }> => {
+  const connectGoogleSheets = async (
+    customSpreadsheetId?: string
+  ): Promise<{ success: boolean; message: string; users?: User[] }> => {
     try {
-      setSyncConfig((prev) => ({ ...prev, status: 'syncing', errorMessage: null }));
-      const { accessToken, userProfile } = await requestGoogleLogin();
+      setSyncConfig((prev) => ({
+        ...prev,
+        status: 'syncing',
+        errorMessage: null,
+        needsReauth: false,
+      }));
 
-      // Find or create Master Database Google Sheets
-      const sheetResult = await findOrCreateMasterSpreadsheet(accessToken, {
-        branches,
-        stores,
-        users,
-        documents,
-      });
+      let accessToken = getGoogleAccessToken();
+      let userProfile = getStoredUserProfile();
+
+      if (!accessToken || !userProfile) {
+        const loginRes = await requestGoogleLogin();
+        accessToken = loginRes.accessToken;
+        userProfile = loginRes.userProfile;
+      }
+
+      // Extract ID if user pasted a full Google Sheets URL
+      let normalizedCustomId: string | null = null;
+      if (customSpreadsheetId?.trim()) {
+        const match = customSpreadsheetId.trim().match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+        normalizedCustomId = match ? match[1] : customSpreadsheetId.trim();
+      }
+
+      const sheetResult = await findOrCreateMasterSpreadsheet(
+        accessToken,
+        {
+          branches,
+          stores,
+          users,
+          documents,
+        },
+        normalizedCustomId
+      );
 
       saveSpreadsheetId(sheetResult.spreadsheetId);
+
+      // Pull existing remote data if we connected to an existing spreadsheet
+      let pulledUsers: User[] | undefined;
+      if (!sheetResult.isNew) {
+        try {
+          const remoteData = await readFullDatabaseFromSheets(
+            accessToken,
+            sheetResult.spreadsheetId
+          );
+          if (remoteData.branches.length > 0) setBranches(remoteData.branches);
+          if (remoteData.stores.length > 0) setStores(remoteData.stores);
+          if (remoteData.users.length > 0) {
+            setUsers(remoteData.users);
+            pulledUsers = remoteData.users;
+          }
+          if (remoteData.documents.length > 0) setDocuments(remoteData.documents);
+        } catch (pullErr) {
+          console.warn('Initial pull warning:', pullErr);
+        }
+      }
 
       const now = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
       setSyncConfig({
         isConnected: true,
         spreadsheetId: sheetResult.spreadsheetId,
         spreadsheetUrl: sheetResult.spreadsheetUrl,
-        spreadsheetTitle: 'CPN Fit Out Tracker - Central Database',
+        spreadsheetTitle: MASTER_SPREADSHEET_TITLE,
+        driveFolderId: sheetResult.driveFolderId,
+        driveFolderUrl: sheetResult.driveFolderUrl,
         userEmail: userProfile.email,
         userName: userProfile.name,
         lastSyncedAt: now,
         autoSync: true,
         status: 'connected',
         errorMessage: null,
+        needsReauth: false,
       });
 
       return {
         success: true,
         message: sheetResult.isNew
-          ? 'สร้างและเชื่อมต่อ Google Sheets Database สำเร็จ พร้อมบันทึกตารางข้อมูลครบถ้วน'
-          : 'เชื่อมต่อฐานข้อมูล Google Sheets Database เดิมสำเร็จ',
+          ? 'สร้างฐานข้อมูล Google Sheets และโฟลเดอร์ Google Drive (.pdf, .jpg, .png, .heic) สำเร็จแล้ว'
+          : 'เชื่อมต่อฐานข้อมูล Google Sheets และโฟลเดอร์ Google Drive เดิมสำเร็จแล้ว',
+        users: pulledUsers,
       };
-    } catch (err: any) {
-      const errMsg = err.message || 'ไม่สามารถเชื่อมต่อ Google ได้';
+    } catch (err) {
+      const errMsg = handleAuthError(err);
       setSyncConfig((prev) => ({
         ...prev,
+        isConnected: false,
         status: 'error',
         errorMessage: errMsg,
       }));
@@ -314,6 +534,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       userEmail: null,
       userName: null,
       errorMessage: null,
+      needsReauth: false,
     }));
   };
 
@@ -329,9 +550,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  // Fast debounced auto-sync when local state updates (1.2s for prompt real-time push)
+  // Debounced auto-sync when connected with an active in-memory Google token
   useEffect(() => {
     if (!syncConfig.isConnected || !syncConfig.autoSync || !syncConfig.spreadsheetId) return;
+    if (!getStoredAccessToken()) return;
 
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
@@ -347,21 +569,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           documents,
         })
           .then(() => {
-            const now = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-            setSyncConfig((prev) => ({ ...prev, lastSyncedAt: now, status: 'connected', errorMessage: null }));
+            const now = new Date().toLocaleTimeString('th-TH', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            });
+            setSyncConfig((prev) => ({
+              ...prev,
+              lastSyncedAt: now,
+              status: 'connected',
+              errorMessage: null,
+              needsReauth: false,
+            }));
           })
           .catch((err) => {
-            console.warn('Auto-sync notice:', err);
+            handleAuthError(err);
           });
       }
-    }, 1200);
+    }, 1500);
 
     return () => {
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     };
-  }, [branches, stores, users, documents, syncConfig.isConnected, syncConfig.autoSync, syncConfig.spreadsheetId]);
+  }, [
+    branches,
+    stores,
+    users,
+    documents,
+    syncConfig.isConnected,
+    syncConfig.autoSync,
+    syncConfig.spreadsheetId,
+    handleAuthError,
+  ]);
 
-  // Multi-tab Live Sync: Instant updates across different tabs/windows when another user/admin edits
+  // Multi-tab sync
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === LOCAL_STORAGE_KEY_STORES && e.newValue) {
@@ -382,7 +623,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
 
-  // Periodic background pull for multi-user collaboration & Tab Focus check (Continuous Live Sync)
+  // Periodic background pull when connected with an active in-memory Google token
   useEffect(() => {
     if (!syncConfig.isConnected || !syncConfig.autoSync || !syncConfig.spreadsheetId) return;
 
@@ -414,54 +655,78 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         if (remoteData.documents.length > 0) {
           setDocuments((currentDocs) => {
-            const isDifferent = JSON.stringify(currentDocs) !== JSON.stringify(remoteData.documents);
-            return isDifferent ? remoteData.documents : currentDocs;
+            const localPreviewMap = new Map<string, string>();
+            currentDocs.forEach((d) => {
+              if (d.fileDataUrl) localPreviewMap.set(d.id, d.fileDataUrl);
+            });
+            const merged = remoteData.documents.map((rd) => ({
+              ...rd,
+              fileDataUrl: localPreviewMap.get(rd.id) || rd.fileDataUrl,
+            }));
+            const isDifferent =
+              JSON.stringify(currentDocs.map(({ fileDataUrl: _, ...r }) => r)) !==
+              JSON.stringify(remoteData.documents.map(({ fileDataUrl: _, ...r }) => r));
+            return isDifferent ? merged : currentDocs;
           });
         }
-        const now = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        setSyncConfig((prev) => ({ ...prev, lastSyncedAt: now, status: 'connected', errorMessage: null }));
+        const now = new Date().toLocaleTimeString('th-TH', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        setSyncConfig((prev) => ({
+          ...prev,
+          lastSyncedAt: now,
+          status: 'connected',
+          errorMessage: null,
+          needsReauth: false,
+        }));
       } catch (e) {
-        console.warn('Background database sync check:', e);
+        handleAuthError(e);
       }
     };
 
-    // Poll every 8s for continuous multi-user / multi-admin real-time collaboration
-    const interval = setInterval(pullFreshData, 8000);
-
-    // Fetch fresh database state immediately when user switches tabs/focuses window
+    const interval = setInterval(pullFreshData, 15000);
     const handleFocus = () => {
-      pullFreshData();
+      void pullFreshData();
     };
-
     window.addEventListener('focus', handleFocus);
-    document.addEventListener('visibilitychange', handleFocus);
-
     return () => {
       clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
-      document.removeEventListener('visibilitychange', handleFocus);
     };
-  }, [syncConfig.isConnected, syncConfig.autoSync, syncConfig.spreadsheetId]);
+  }, [syncConfig.isConnected, syncConfig.autoSync, syncConfig.spreadsheetId, handleAuthError]);
 
-  // Auth Functions - Connects to Database and synchronizes on every login
-  const login = async (username: string, password?: string): Promise<{ success: boolean; message?: string }> => {
+  // Auth Functions - Authenticate directly with configured password without blocking OAuth/permission prompts
+  const login = async (
+    username: string,
+    password?: string
+  ): Promise<{ success: boolean; message?: string }> => {
     const cleanUsername = username.trim().toLowerCase();
 
-    // 1. Trigger fresh Database connection & pull on every login attempt
     const token = getStoredAccessToken();
     const spreadsheetId = syncConfig.spreadsheetId || getStoredSpreadsheetId();
+    let candidateUsers: User[] = users;
 
+    // Only pull latest Sheet data silently if an active in-memory Google session already exists
     if (token && spreadsheetId) {
       try {
         setSyncConfig((prev) => ({ ...prev, status: 'syncing' }));
         const remoteData = await readFullDatabaseFromSheets(token, spreadsheetId);
-        
+
         if (remoteData.stores.length > 0) setStores(remoteData.stores);
-        if (remoteData.users.length > 0) setUsers(remoteData.users);
+        if (remoteData.users.length > 0) {
+          setUsers(remoteData.users);
+          candidateUsers = remoteData.users;
+        }
         if (remoteData.branches.length > 0) setBranches(remoteData.branches);
         if (remoteData.documents.length > 0) setDocuments(remoteData.documents);
 
-        const now = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const now = new Date().toLocaleTimeString('th-TH', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
         setSyncConfig((prev) => ({
           ...prev,
           isConnected: true,
@@ -469,46 +734,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           spreadsheetId,
           lastSyncedAt: now,
           errorMessage: null,
+          needsReauth: false,
         }));
 
-        // Check online authentication directly with fresh remote user list
-        const remoteUser = remoteData.users.find((u) => u.username.toLowerCase() === cleanUsername);
+        const remoteUser = candidateUsers.find((u) => u.username.toLowerCase() === cleanUsername);
         if (remoteUser) {
-          const expectedPass = remoteUser.password || (remoteUser.role === 'admin' ? 'fitout1234' : '1234');
+          const expectedPass = remoteUser.password || (remoteUser.role === 'admin' ? 'admin1234' : '1234');
           if (password !== undefined && password.trim() !== expectedPass) {
             return {
               success: false,
-              message: remoteUser.role === 'admin'
-                ? 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน Admin เริ่มต้นคือ fitout1234)'
-                : 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน User เริ่มต้นคือ 1234)',
+              message:
+                remoteUser.role === 'admin'
+                  ? 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน Admin เริ่มต้นคือ admin1234)'
+                  : 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน User เริ่มต้นคือ 1234)',
             };
           }
           setCurrentUser(remoteUser);
           if (remoteUser.role === 'branch_staff' && remoteUser.branchId) {
             setSelectedBranchId(remoteUser.branchId);
           }
+          setActiveView(remoteUser.role === 'admin' ? 'analytics' : 'progress_input');
           return { success: true };
         }
       } catch (err) {
-        console.warn('Database pull on login warning:', err);
+        handleAuthError(err);
       }
     }
 
-    // 2. Standard authentication against current user state (Local fallback or already loaded)
-    const found = users.find((u) => u.username.toLowerCase() === cleanUsername);
-
+    const found = candidateUsers.find((u) => u.username.toLowerCase() === cleanUsername);
     if (!found) {
       return { success: false, message: 'ไม่พบชื่อผู้ใช้นี้ในระบบ' };
     }
 
-    const requiredPassword = found.password || (found.role === 'admin' ? 'fitout1234' : '1234');
-
+    const requiredPassword = found.password || (found.role === 'admin' ? 'admin1234' : '1234');
     if (password !== undefined && password.trim() !== requiredPassword) {
-      return { 
-        success: false, 
-        message: found.role === 'admin' 
-          ? 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน Admin เริ่มต้นคือ fitout1234)' 
-          : 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน User เริ่มต้นคือ 1234)' 
+      return {
+        success: false,
+        message:
+          found.role === 'admin'
+            ? 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน Admin เริ่มต้นคือ admin1234)'
+            : 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน User เริ่มต้นคือ 1234)',
       };
     }
 
@@ -516,20 +781,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (found.role === 'branch_staff' && found.branchId) {
       setSelectedBranchId(found.branchId);
     }
-
-    // If connected, sync database in background
-    if (token && spreadsheetId && !isSyncingRef.current) {
-      readFullDatabaseFromSheets(token, spreadsheetId).then((data) => {
-        if (data.stores.length > 0) setStores(data.stores);
-        if (data.users.length > 0) setUsers(data.users);
-      }).catch(console.warn);
-    }
+    setActiveView(found.role === 'admin' ? 'analytics' : 'progress_input');
 
     return { success: true };
   };
 
   const logout = () => {
     setCurrentUser(null);
+    setActiveView('analytics');
   };
 
   const switchUser = (user: User) => {
@@ -537,16 +796,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (user.role === 'branch_staff' && user.branchId) {
       setSelectedBranchId(user.branchId);
     }
+    setActiveView(user.role === 'admin' ? 'analytics' : 'progress_input');
   };
 
   // User Management (Admin only)
   const addUser = (userData: Omit<User, 'id'>): { success: boolean; message?: string } => {
     const cleanUsername = userData.username.trim().toLowerCase();
-    if (users.some(u => u.username.toLowerCase() === cleanUsername)) {
+    if (users.some((u) => u.username.toLowerCase() === cleanUsername)) {
       return { success: false, message: `ชื่อผู้ใช้ "${userData.username}" มีอยู่ในระบบแล้ว` };
     }
 
-    const defaultPass = userData.role === 'admin' ? 'fitout1234' : '1234';
+    const defaultPass = userData.role === 'admin' ? 'admin1234' : '1234';
     const newUser: User = {
       ...userData,
       id: `usr-${Date.now()}`,
@@ -554,23 +814,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createdAt: new Date().toISOString().split('T')[0],
     };
 
-    setUsers(prev => [newUser, ...prev]);
+    setUsers((prev) => [newUser, ...prev]);
     return { success: true };
   };
 
   const updateUser = (id: string, updated: Partial<User>) => {
-    setUsers(prev => prev.map(u => u.id === id ? { ...u, ...updated } : u));
+    setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...updated } : u)));
     if (currentUser?.id === id) {
-      setCurrentUser(prev => prev ? { ...prev, ...updated } : null);
+      setCurrentUser((prev) => (prev ? { ...prev, ...updated } : null));
     }
   };
 
   const deleteUser = (id: string) => {
-    if (currentUser?.id === id) {
-      alert('ไม่สามารถลบบัญชีที่กำลังล็อกอินใช้งานอยู่ได้');
-      return;
-    }
-    setUsers(prev => prev.filter(u => u.id !== id));
+    if (currentUser?.id === id) return;
+    setUsers((prev) => prev.filter((u) => u.id !== id));
   };
 
   // Helper Functions
@@ -582,7 +839,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const branchStores = getBranchStores(branchId);
     if (branchStores.length === 0) return 0;
     const totalAvg = branchStores.reduce((acc, curr) => {
-      const storeAvg = (curr.progress.electrical + curr.progress.hvac + curr.progress.sanitary + curr.progress.overallSystems + curr.progress.architectural) / 5;
+      const storeAvg =
+        (curr.progress.electrical +
+          curr.progress.hvac +
+          curr.progress.sanitary +
+          curr.progress.overallSystems +
+          curr.progress.architectural) /
+        5;
       return acc + storeAvg;
     }, 0);
     return Math.round(totalAvg / branchStores.length);
@@ -598,7 +861,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setStores((prev) => [newStore, ...prev]);
 
-    // Automatically update branch metric total store count
     setBranches((prev) =>
       prev.map((b) => {
         if (b.id === newStoreData.branchId) {
@@ -616,31 +878,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  const isProgressChanged = (a: WorkProgress, b: WorkProgress) =>
+    a.electrical !== b.electrical ||
+    a.hvac !== b.hvac ||
+    a.sanitary !== b.sanitary ||
+    a.overallSystems !== b.overallSystems ||
+    a.architectural !== b.architectural;
+
   const updateStore = (id: string, updated: Partial<StoreFitting>) => {
     setStores((prev) =>
-      prev.map((s) =>
-        s.id === id
-          ? {
-              ...s,
-              ...updated,
-              updatedAt: new Date().toISOString().split('T')[0],
-            }
-          : s
-      )
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        const shouldCapturePrev =
+          updated.progress &&
+          updated.previousProgress === undefined &&
+          isProgressChanged(s.progress, updated.progress);
+        return {
+          ...s,
+          ...updated,
+          previousProgress: shouldCapturePrev
+            ? { ...s.progress }
+            : updated.previousProgress !== undefined
+            ? updated.previousProgress
+            : s.previousProgress,
+          previousSubmittedAt: shouldCapturePrev
+            ? s.lastSubmittedAt || s.updatedAt
+            : updated.previousSubmittedAt !== undefined
+            ? updated.previousSubmittedAt
+            : s.previousSubmittedAt,
+          updatedAt: new Date().toISOString().split('T')[0],
+        };
+      })
     );
   };
 
   const updateStoreProgress = (id: string, progress: WorkProgress) => {
     setStores((prev) =>
-      prev.map((s) =>
-        s.id === id
-          ? {
-              ...s,
-              progress,
-              updatedAt: new Date().toISOString().split('T')[0],
-            }
-          : s
-      )
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        const changed = isProgressChanged(s.progress, progress);
+        return {
+          ...s,
+          previousProgress: changed ? { ...s.progress } : s.previousProgress,
+          previousSubmittedAt: changed ? s.lastSubmittedAt || s.updatedAt : s.previousSubmittedAt,
+          progress,
+          updatedAt: new Date().toISOString().split('T')[0],
+        };
+      })
     );
   };
 
@@ -704,7 +988,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Document Operations
-  const addDocument = (docData: Omit<DrawingDocument, 'id' | 'uploadedAt' | 'uploadedTime'> & { uploadedAt?: string; uploadedTime?: string }) => {
+  const addDocument = (
+    docData: Omit<DrawingDocument, 'id' | 'uploadedAt' | 'uploadedTime'> & {
+      uploadedAt?: string;
+      uploadedTime?: string;
+    }
+  ) => {
     const now = new Date();
     const day = String(now.getDate()).padStart(2, '0');
     const month = String(now.getMonth() + 1).padStart(2, '0');
@@ -717,7 +1006,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const newDoc: DrawingDocument = {
       ...docData,
-      id: `doc-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+      mimeType: docData.mimeType || getMimeTypeForFile(docData.fileName),
+      fileSize: docData.fileSize || formatFileSize(0),
+      id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       uploadedAt: formattedDate,
       uploadedTime: formattedTime,
     };
@@ -726,12 +1017,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateDocument = (id: string, updated: Partial<DrawingDocument>) => {
-    setDocuments((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, ...updated } : d))
-    );
+    setDocuments((prev) => prev.map((d) => (d.id === id ? { ...d, ...updated } : d)));
   };
 
-  const deleteDocument = (id: string) => {
+  const deleteDocument = async (id: string, deleteFromDrive: boolean = true) => {
+    const target = documents.find((d) => d.id === id);
+    if (deleteFromDrive && target?.driveFileId) {
+      const token = getGoogleAccessToken();
+      if (token) {
+        try {
+          await deleteFileFromDrive(token, target.driveFileId);
+        } catch (err) {
+          handleAuthError(err);
+        }
+      }
+    }
     setDocuments((prev) => prev.filter((d) => d.id !== id));
   };
 
@@ -762,6 +1062,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncWithGoogleSheets,
         refreshLatestData,
         toggleAutoSync,
+        uploadFileToGoogleDrive,
         login,
         logout,
         switchUser,

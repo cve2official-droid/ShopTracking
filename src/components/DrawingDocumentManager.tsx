@@ -3,6 +3,8 @@ import { useApp } from '../context/AppContext';
 import { DrawingDocument, DocumentCategory, DocumentStatus } from '../types';
 import { DocumentUploadModal } from './DocumentUploadModal';
 import { DocumentPreviewModal } from './DocumentPreviewModal';
+import { getGoogleAccessToken } from '../services/firebaseAuth';
+import { fetchDriveFileAsBlob } from '../services/googleDriveService';
 import { 
   FileText, 
   UploadCloud, 
@@ -29,7 +31,8 @@ import {
   SlidersHorizontal,
   ChevronRight,
   ShieldCheck,
-  FolderOpen
+  FolderOpen,
+  Cloud
 } from 'lucide-react';
 
 export const DrawingDocumentManager: React.FC = () => {
@@ -142,7 +145,7 @@ export const DrawingDocumentManager: React.FC = () => {
     return { total, approved, pending, revising, pdfCount, dwgCount };
   }, [documents]);
 
-  const handleDownloadFile = (e: React.MouseEvent, doc: DrawingDocument) => {
+  const handleDownloadFile = async (e: React.MouseEvent, doc: DrawingDocument) => {
     e.stopPropagation();
     if (doc.fileDataUrl) {
       const link = window.document.createElement('a');
@@ -151,28 +154,57 @@ export const DrawingDocumentManager: React.FC = () => {
       window.document.body.appendChild(link);
       link.click();
       window.document.body.removeChild(link);
-    } else {
-      const blob = new Blob([
-        `CENTRAL RETAIL FIT-OUT ARCHIVE\n` +
-        `File: ${doc.fileName}\n` +
-        `Store: ${doc.storeName} (${doc.unitNo || '-'})\n` +
-        `Branch: ${doc.branchId}\n` +
-        `Category: ${doc.categoryLabel || doc.category}\n` +
-        `Revision: ${doc.revision}\n` +
-        `Status: ${doc.status}\n` +
-        `Uploaded: ${doc.uploadedAt} ${doc.uploadedTime} by ${doc.uploadedBy}\n` +
-        `Notes: ${doc.notes}\n` +
-        `Inspector Comments: ${doc.inspectorComments || '-'}`
-      ], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = window.document.createElement('a');
-      link.href = url;
-      link.download = doc.fileName.endsWith('.txt') ? doc.fileName : `${doc.fileName}.txt`;
-      window.document.body.appendChild(link);
-      link.click();
-      window.document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      return;
     }
+    if (doc.driveFileId) {
+      const token = getGoogleAccessToken();
+      if (token) {
+        try {
+          const blob = await fetchDriveFileAsBlob(token, doc.driveFileId);
+          const url = URL.createObjectURL(blob);
+          const link = window.document.createElement('a');
+          link.href = url;
+          link.download = doc.fileName;
+          window.document.body.appendChild(link);
+          link.click();
+          window.document.body.removeChild(link);
+          URL.revokeObjectURL(url);
+          return;
+        } catch {
+          // fallback to link
+        }
+      }
+      if (doc.driveDownloadLink || doc.driveViewLink) {
+        const link = window.document.createElement('a');
+        link.href = doc.driveDownloadLink || doc.driveViewLink!;
+        link.target = '_blank';
+        link.rel = 'noreferrer';
+        window.document.body.appendChild(link);
+        link.click();
+        window.document.body.removeChild(link);
+      }
+      return;
+    }
+    const blob = new Blob([
+      `CENTRAL RETAIL FIT-OUT ARCHIVE\n` +
+      `File: ${doc.fileName}\n` +
+      `Store: ${doc.storeName} (${doc.unitNo || '-'})\n` +
+      `Branch: ${doc.branchId}\n` +
+      `Category: ${doc.categoryLabel || doc.category}\n` +
+      `Revision: ${doc.revision}\n` +
+      `Status: ${doc.status}\n` +
+      `Uploaded: ${doc.uploadedAt} ${doc.uploadedTime} by ${doc.uploadedBy}\n` +
+      `Notes: ${doc.notes}\n` +
+      `Inspector Comments: ${doc.inspectorComments || '-'}`
+    ], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = window.document.createElement('a');
+    link.href = url;
+    link.download = doc.fileName.endsWith('.txt') ? doc.fileName : `${doc.fileName}.txt`;
+    window.document.body.appendChild(link);
+    link.click();
+    window.document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const getStatusBadge = (status: DocumentStatus) => {
@@ -463,7 +495,7 @@ export const DrawingDocumentManager: React.FC = () => {
               <option value="dwg">AutoCAD Drawing (.dwg)</option>
               <option value="sheet">Excel Spreadsheet (.xlsx)</option>
               <option value="doc">Word Document (.docx)</option>
-              <option value="image">รูปภาพ (.png, .jpg)</option>
+              <option value="image">รูปภาพ (.jpg, .png, .heic)</option>
             </select>
           </div>
 
@@ -612,9 +644,17 @@ export const DrawingDocumentManager: React.FC = () => {
                       <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
                         {doc.revision}
                       </span>
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {doc.fileSize}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {doc.driveFileId && (
+                          <span className="inline-flex items-center gap-0.5 text-[9.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                            <Cloud className="w-2.5 h-2.5" />
+                            Drive
+                          </span>
+                        )}
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {doc.fileSize}
+                        </span>
+                      </div>
                     </div>
                     <h3 className="text-xs sm:text-sm font-black text-slate-900 truncate mt-1 group-hover:text-blue-900 transition" title={doc.fileName}>
                       {doc.fileName}
@@ -716,7 +756,14 @@ export const DrawingDocumentManager: React.FC = () => {
                           </div>
                           <div className="min-w-0 max-w-xs">
                             <p className="font-bold text-slate-900 truncate group-hover:text-blue-900">{doc.fileName}</p>
-                            <p className="text-[10px] text-slate-400 font-mono">{doc.fileSize}</p>
+                            <p className="text-[10px] text-slate-400 font-mono flex items-center gap-1.5">
+                              <span>{doc.fileSize}</span>
+                              {doc.driveFileId && (
+                                <span className="inline-flex items-center gap-0.5 text-emerald-700 font-sans font-bold">
+                                  <Cloud className="w-2.5 h-2.5" /> Drive
+                                </span>
+                              )}
+                            </p>
                           </div>
                         </div>
                       </td>

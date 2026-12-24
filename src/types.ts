@@ -25,12 +25,18 @@ export interface StoreFitting {
   grandOpeningDate: string;// วัน Grand Opening (e.g., "01/08/2026" or "---- SOON -----")
   status: StoreStatus;
   progress: WorkProgress;
+  previousProgress?: WorkProgress; // ความคืบหน้าก่อนหน้าที่บันทึกไว้ล่าสุด (แยกตามประเภทงานจาก Google Sheet)
+  previousSubmittedAt?: string;    // วันที่และเวลาที่บันทึกครั้งก่อนหน้า
   contractorName: string;  // ผู้รับเหมา / ผู้ติดต่อ
   contractorPhone: string;
   notes: string;
   updatedAt: string;
   reporterName?: string;   // ชื่อเจ้าหน้าที่ผู้แจ้ง (OP Staff)
-  sitePhotoUrl?: string;   // รูปภาพหน้างานปัจจุบัน (.jpg, .png, .heic)
+  sitePhotoUrl?: string;   // รูปภาพหน้างานปัจจุบัน (.jpg, .png, .heic) หรือลิงก์ Google Drive
+  sitePhotoDriveFileId?: string;
+  sitePhotoDriveViewLink?: string;
+  sitePhotoFileName?: string;
+  sitePhotoMimeType?: string;
   lastSubmittedAt?: string;// วันที่และเวลาที่ส่งงานล่าสุด
   isPartitionOpened?: boolean;    // สถานะเปิด Partition เรียบร้อยแล้ว
   partitionOpenedAt?: string;    // วันที่และเวลาเปิด Partition (เช่น "25/08/2026 14:30 น.")
@@ -72,7 +78,7 @@ export type StaffDiscipline =
 export interface User {
   id: string;
   username: string;
-  password?: string;       // admin default "fitout1234", user default "1234"
+  password?: string;       // admin default "admin1234", user default "1234"
   name: string;
   role: UserRole;
   branchId?: string;       // If branch_staff (CMA, CMI, CRI, LPG, PNL, NKW)
@@ -113,7 +119,11 @@ export interface DrawingDocument {
   fileName: string;            // ชื่อไฟล์ เช่น Shop_Drawing_Uniqlo_Rev02.pdf
   fileType: 'pdf' | 'dwg' | 'doc' | 'sheet' | 'image' | 'other';
   fileSize: string;            // เช่น "4.5 MB"
-  fileDataUrl?: string;        // Base64 data หรือ Blob URL สำหรับแสดงผล/ดาวน์โหลดจริง
+  fileDataUrl?: string;        // Base64 data หรือ Blob URL สำหรับแสดงผล/ดาวน์โหลดชั่วคราว
+  mimeType?: string;           // เช่น application/pdf, image/jpeg, image/png, image/heic
+  driveFileId?: string;        // รหัสไฟล์บน Google Drive
+  driveViewLink?: string;      // ลิงก์เปิดดูไฟล์บน Google Drive
+  driveDownloadLink?: string;  // ลิงก์ดาวน์โหลดไฟล์บน Google Drive
   category: DocumentCategory;
   categoryLabel?: string;
   status: DocumentStatus;
@@ -134,10 +144,13 @@ export interface GoogleSheetsSyncConfig {
   spreadsheetId: string | null;
   spreadsheetUrl: string | null;
   spreadsheetTitle: string;
+  driveFolderId?: string | null;
+  driveFolderUrl?: string | null;
   userEmail: string | null;
   userName: string | null;
   lastSyncedAt: string | null;
   autoSync: boolean;
   status: GoogleSyncStatus;
   errorMessage?: string | null;
+  needsReauth?: boolean;
 }

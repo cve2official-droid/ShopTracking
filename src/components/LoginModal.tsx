@@ -10,7 +10,7 @@ interface LoginModalProps {
 export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
   const { login, users, switchUser } = useApp();
   const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('fitout1234');
+  const [password, setPassword] = useState('admin1234');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -48,7 +48,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
 
   const handleSelectQuickUser = (u: typeof users[0]) => {
     setUsername(u.username);
-    setPassword(u.password || (u.role === 'admin' ? 'fitout1234' : '1234'));
+    setPassword(u.password || (u.role === 'admin' ? 'admin1234' : '1234'));
     setError('');
   };
 
@@ -88,7 +88,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
             <div className="bg-slate-900/80 p-2 rounded-xl border border-slate-700">
               <span className="text-amber-300 font-bold block">🛡️ Admin:</span>
               <span className="text-slate-400">Password: </span>
-              <code className="font-mono font-bold text-amber-300 bg-slate-950 px-1 py-0.5 rounded">fitout1234</code>
+              <code className="font-mono font-bold text-amber-300 bg-slate-950 px-1 py-0.5 rounded">admin1234</code>
             </div>
             <div className="bg-slate-900/80 p-2 rounded-xl border border-slate-700">
               <span className="text-blue-300 font-bold block">🏬 User / Staff:</span>

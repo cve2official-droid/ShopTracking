@@ -76,7 +76,7 @@ export const AdminPanel: React.FC = () => {
 
   // Password Policy Editing States (Admin only)
   const [isEditingAdminPass, setIsEditingAdminPass] = useState(false);
-  const [adminPassInput, setAdminPassInput] = useState('fitout1234');
+  const [adminPassInput, setAdminPassInput] = useState('admin1234');
   const [showAdminPassText, setShowAdminPassText] = useState(false);
 
   const [isEditingStaffPass, setIsEditingStaffPass] = useState(false);
@@ -95,7 +95,7 @@ export const AdminPanel: React.FC = () => {
   const isAdmin = currentUser?.role === 'admin';
 
   // Get effective admin default password from first admin user or default
-  const currentAdminPass = users.find((u) => u.role === 'admin')?.password || 'fitout1234';
+  const currentAdminPass = users.find((u) => u.role === 'admin')?.password || 'admin1234';
   // Get common staff default password from first staff user or default
   const currentStaffPass = users.find((u) => u.role === 'branch_staff')?.password || '1234';
 
@@ -774,11 +774,11 @@ export const AdminPanel: React.FC = () => {
                     type="text"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder={newRole === 'admin' ? 'fitout1234 (ค่าเริ่มต้น)' : '1234 (ค่าเริ่มต้น)'}
+                    placeholder={newRole === 'admin' ? 'admin1234 (ค่าเริ่มต้น)' : '1234 (ค่าเริ่มต้น)'}
                     className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:ring-2 focus:ring-amber-400 focus:outline-none"
                   />
                   <span className="text-[10px] text-slate-400">
-                    หากเว้นว่างจะใช้: {newRole === 'admin' ? 'fitout1234' : '1234'}
+                    หากเว้นว่างจะใช้: {newRole === 'admin' ? 'admin1234' : '1234'}
                   </span>
                 </div>
               </div>

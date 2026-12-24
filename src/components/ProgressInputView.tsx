@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { StoreFitting, WorkProgress, StoreStatus } from '../types';
 import { DatePickerInput } from './DatePickerInput';
@@ -43,7 +43,13 @@ import {
   Edit3,
   Tag,
   MapPin,
-  Layers
+  Layers,
+  History,
+  Database,
+  ArrowUpRight,
+  ArrowDownRight,
+  X,
+  AlertTriangle
 } from 'lucide-react';
 
 export const ProgressInputView: React.FC = () => {
@@ -51,12 +57,52 @@ export const ProgressInputView: React.FC = () => {
     currentUser, 
     branches, 
     stores, 
+    syncConfig,
+    refreshLatestData,
     updateStoreProgress, 
     updateStore, 
     selectedBranchId, 
     setSelectedBranchId,
     setActiveView
   } = useApp();
+
+  const [isPullingSheet, setIsPullingSheet] = useState(false);
+  const [sheetPullNotice, setSheetPullNotice] = useState<{ type: 'ok' | 'info'; text: string } | null>(null);
+  const hasAutoPulledRef = useRef(false);
+
+  const handlePullLatestFromSheet = async (silent = false) => {
+    if (isPullingSheet) return;
+    setIsPullingSheet(true);
+    try {
+      const res = await refreshLatestData();
+      if (!silent) {
+        setSheetPullNotice({
+          type: res.success ? 'ok' : 'info',
+          text: res.success
+            ? 'ดึงความคืบหน้าก่อนหน้าล่าสุดจาก Google Sheet แล้ว'
+            : res.message,
+        });
+        setTimeout(() => setSheetPullNotice(null), 3500);
+      }
+    } catch {
+      if (!silent) {
+        setSheetPullNotice({
+          type: 'info',
+          text: 'ไม่สามารถดึงข้อมูลจาก Google Sheet ได้ในขณะนี้',
+        });
+        setTimeout(() => setSheetPullNotice(null), 3500);
+      }
+    } finally {
+      setIsPullingSheet(false);
+    }
+  };
+
+  useEffect(() => {
+    if (syncConfig.isConnected && !hasAutoPulledRef.current) {
+      hasAutoPulledRef.current = true;
+      void handlePullLatestFromSheet(true);
+    }
+  }, [syncConfig.isConnected]);
 
   // Branch selection
   const currentBranchCode = currentUser?.role === 'branch_staff' && currentUser.branchId 
@@ -111,10 +157,20 @@ export const ProgressInputView: React.FC = () => {
 
   const selectedStore = stores.find((s) => s.id === selectedStoreId);
 
-  // Form State
-  const [reporterName, setReporterName] = useState(currentUser?.name || 'สมชาย (เจ้าหน้าที่ OP)');
+  // Form State — Reporter is always the currently logged-in user
+  const loggedInReporterName = currentUser?.name || currentUser?.username || '';
+  const [reporterName, setReporterName] = useState(loggedInReporterName);
   const [reporterNameError, setReporterNameError] = useState(false);
+
+  useEffect(() => {
+    setReporterName(currentUser?.name || currentUser?.username || '');
+    setReporterNameError(false);
+  }, [currentUser?.name, currentUser?.username]);
   const [sitePhotoUrl, setSitePhotoUrl] = useState<string | undefined>(undefined);
+  const [sitePhotoDriveFileId, setSitePhotoDriveFileId] = useState<string | undefined>(undefined);
+  const [sitePhotoDriveViewLink, setSitePhotoDriveViewLink] = useState<string | undefined>(undefined);
+  const [sitePhotoFileName, setSitePhotoFileName] = useState<string | undefined>(undefined);
+  const [sitePhotoMimeType, setSitePhotoMimeType] = useState<string | undefined>(undefined);
 
   // Store Basic Metadata Edit States (ชื่อร้านค้า, โซน, หมวดหมู่, เลขที่ Unit)
   const [storeNameEdit, setStoreNameEdit] = useState('');
@@ -141,6 +197,14 @@ export const ProgressInputView: React.FC = () => {
   const [partitionOpenedBy, setPartitionOpenedBy] = useState<string>('');
   const [partitionNotice, setPartitionNotice] = useState<string | null>(null);
 
+  // Open Partition 2-Step Modal (Step 1: Select Day/Month/Year -> Step 2: Confirm Notification)
+  const todayInit = new Date();
+  const [partitionModalStore, setPartitionModalStore] = useState<StoreFitting | null>(null);
+  const [partitionModalStep, setPartitionModalStep] = useState<'date' | 'confirm'>('date');
+  const [openDay, setOpenDay] = useState<number>(todayInit.getDate());
+  const [openMonth, setOpenMonth] = useState<number>(todayInit.getMonth() + 1);
+  const [openYear, setOpenYear] = useState<number>(todayInit.getFullYear());
+
   // Submission Modal & Add/Edit Store Modal State
   const [submissionModalData, setSubmissionModalData] = useState<SubmissionData | null>(null);
   const [isSubmissionModalOpen, setIsSubmissionModalOpen] = useState(false);
@@ -162,12 +226,13 @@ export const ProgressInputView: React.FC = () => {
       setContractorName(selectedStore.contractorName || '');
       setContractorPhone(selectedStore.contractorPhone || '');
       setSitePhotoUrl(selectedStore.sitePhotoUrl);
+      setSitePhotoDriveFileId(selectedStore.sitePhotoDriveFileId);
+      setSitePhotoDriveViewLink(selectedStore.sitePhotoDriveViewLink);
+      setSitePhotoFileName(selectedStore.sitePhotoFileName);
+      setSitePhotoMimeType(selectedStore.sitePhotoMimeType);
       setIsPartitionOpened(!!selectedStore.isPartitionOpened);
       setPartitionOpenedAt(selectedStore.partitionOpenedAt || '');
       setPartitionOpenedBy(selectedStore.partitionOpenedBy || '');
-      if (selectedStore.reporterName) {
-        setReporterName(selectedStore.reporterName);
-      }
     }
   }, [selectedStoreId, stores]);
 
@@ -187,66 +252,141 @@ export const ProgressInputView: React.FC = () => {
     });
   };
 
-  // Toggle Partition Opened state & Auto-set all 5 progress categories to 100%
+  const THAI_MONTHS = [
+    'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+    'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
+  ];
+
+  const getDaysInMonth = (year: number, month: number) => new Date(year, month, 0).getDate();
+
+  const formatSelectedThaiDate = (d: number, m: number, y: number) =>
+    `${d} ${THAI_MONTHS[m - 1] || ''} ${y + 543}`;
+
+  const closePartitionModal = () => {
+    setPartitionModalStore(null);
+    setPartitionModalStep('date');
+  };
+
+  // Trigger 2-step date + confirmation modal when opening Partition; revert immediately when closing
   const handleTogglePartitionOpened = (targetStore?: StoreFitting) => {
     const st = targetStore || selectedStore;
     if (!st) return;
     const nextVal = !st.isPartitionOpened;
-    const now = Date.now();
-    const nowFormatted = new Date().toLocaleString('th-TH', {
+
+    if (nextVal) {
+      // Pre-fill Day / Month / Year from today (or existing date if set)
+      const nowDate = new Date();
+      let initD = nowDate.getDate();
+      let initM = nowDate.getMonth() + 1;
+      let initY = nowDate.getFullYear();
+
+      if (st.partitionOpenedDate) {
+        const parts = st.partitionOpenedDate.split('-').map((p) => parseInt(p, 10));
+        if (parts.length === 3 && parts.every((n) => !isNaN(n))) {
+          initY = parts[0];
+          initM = parts[1];
+          initD = parts[2];
+        }
+      }
+
+      setOpenYear(initY);
+      setOpenMonth(initM);
+      setOpenDay(Math.min(initD, getDaysInMonth(initY, initM)));
+      setPartitionModalStep('date');
+      setPartitionModalStore(st);
+      return;
+    }
+
+    // Revert / Close Partition
+    if (st.id === selectedStoreId) {
+      setIsPartitionOpened(false);
+      setPartitionOpenedAt('');
+      setPartitionOpenedBy('');
+      setStatus('under_construction');
+    }
+
+    updateStore(st.id, {
+      isPartitionOpened: false,
+      status: 'under_construction',
+      partitionOpenedAt: undefined,
+      partitionOpenedTimestamp: undefined,
+      partitionOpenedDate: undefined,
+      partitionOpenedBy: undefined,
+      isArchivedFromDashboard: false,
+    });
+
+    setPartitionNotice('🔒 สลับเป็นปิด Partition เรียบร้อย');
+    setTimeout(() => {
+      setPartitionNotice(null);
+    }, 6000);
+  };
+
+  // Confirmed save: store chosen Day/Month/Year and set all 5 progress categories to 100%
+  const handleConfirmOpenPartition = () => {
+    const st = partitionModalStore;
+    if (!st) return;
+
+    const maxDay = getDaysInMonth(openYear, openMonth);
+    const safeDay = Math.min(Math.max(1, openDay), maxDay);
+    const dayStr = String(safeDay).padStart(2, '0');
+    const monthStr = String(openMonth).padStart(2, '0');
+    const isoDateStr = `${openYear}-${monthStr}-${dayStr}`;
+
+    const nowDate = new Date();
+    const isToday =
+      nowDate.getFullYear() === openYear &&
+      nowDate.getMonth() + 1 === openMonth &&
+      nowDate.getDate() === safeDay;
+
+    const chosenDateObj = isToday
+      ? nowDate
+      : new Date(openYear, openMonth - 1, safeDay, 9, 0, 0);
+
+    const timePart = chosenDateObj.toLocaleTimeString('th-TH', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const formattedOpenedAt = `${dayStr}/${monthStr}/${openYear + 543} ${timePart} น.`;
+    const nowSubmittedAt = nowDate.toLocaleString('th-TH', {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
+      second: '2-digit',
     }) + ' น.';
-    const todayStr = new Date().toISOString().split('T')[0];
-    const openedByStr = reporterName.trim() || currentUser?.name || 'เจ้าหน้าที่ OP';
+    const openedByStr = loggedInReporterName || reporterName.trim() || 'เจ้าหน้าที่ OP';
 
-    if (nextVal) {
-      // 1. Automatically set all decoration progress (electrical, hvac, sanitary, overall, architectural) to 100%
-      const fullProgress = getFullCompletionProgress();
-      
-      // 2. Update local form states
+    // 1. Set all 5 decoration progress categories to 100%
+    const fullProgress = getFullCompletionProgress();
+
+    // 2. Sync local form states if viewing this store
+    if (st.id === selectedStoreId) {
       setProgress(fullProgress);
       setStatus('opened');
       setIsPartitionOpened(true);
-      setPartitionOpenedAt(nowFormatted);
+      setPartitionOpenedAt(formattedOpenedAt);
       setPartitionOpenedBy(openedByStr);
-
-      // 3. Immediately persist 100% progress and partition status
-      updateStoreProgress(st.id, fullProgress);
-      updateStore(st.id, {
-        progress: fullProgress,
-        status: 'opened',
-        isPartitionOpened: true,
-        partitionOpenedAt: nowFormatted,
-        partitionOpenedTimestamp: now,
-        partitionOpenedDate: todayStr,
-        partitionOpenedBy: openedByStr,
-        isArchivedFromDashboard: false,
-      });
-
-      setPartitionNotice(`🎉 บันทึกเปิด Partition และปรับความก้าวหน้างานทั้งหมดเป็น 100% เรียบร้อยแล้ว! (แสดงบน Dashboard เป็นเวลา 1 วัน และถัดไปอีก 1 วันจะย้ายไปเมนูร้านค้าที่เปิดทำการแล้ว)`);
-    } else {
-      // Revert / Close Partition
-      setIsPartitionOpened(false);
-      setPartitionOpenedAt('');
-      setPartitionOpenedBy('');
-      setStatus('under_construction');
-
-      updateStore(st.id, {
-        isPartitionOpened: false,
-        status: 'under_construction',
-        partitionOpenedAt: undefined,
-        partitionOpenedTimestamp: undefined,
-        partitionOpenedDate: undefined,
-        partitionOpenedBy: undefined,
-        isArchivedFromDashboard: false,
-      });
-
-      setPartitionNotice('🔒 สลับเป็นปิด Partition เรียบร้อย');
     }
+
+    // 3. Persist 100% progress, opening date, reporter, and timestamp
+    updateStoreProgress(st.id, fullProgress);
+    updateStore(st.id, {
+      status: 'opened',
+      isPartitionOpened: true,
+      partitionOpenedAt: formattedOpenedAt,
+      partitionOpenedTimestamp: chosenDateObj.getTime(),
+      partitionOpenedDate: isoDateStr,
+      partitionOpenedBy: openedByStr,
+      reporterName: openedByStr,
+      lastSubmittedAt: nowSubmittedAt,
+      isArchivedFromDashboard: false,
+    });
+
+    closePartitionModal();
+    setPartitionNotice(
+      `🎉 บันทึกเปิด Partition "${st.storeName}" วันที่ ${formatSelectedThaiDate(safeDay, openMonth, openYear)} และปรับ % งานทั้งหมดเป็น 100% เรียบร้อยแล้ว!`
+    );
 
     setTimeout(() => {
       setPartitionNotice(null);
@@ -339,7 +479,9 @@ export const ProgressInputView: React.FC = () => {
     e.preventDefault();
     if (!selectedStore) return;
 
-    if (!reporterName.trim()) {
+    const finalReporterName = (loggedInReporterName || reporterName).trim();
+
+    if (!finalReporterName) {
       setReporterNameError(true);
       const el = document.getElementById('reporterNameInput');
       if (el) el.focus();
@@ -373,17 +515,21 @@ export const ProgressInputView: React.FC = () => {
       notes,
       contractorName,
       contractorPhone,
-      reporterName: reporterName.trim(),
+      reporterName: finalReporterName,
       sitePhotoUrl,
+      sitePhotoDriveFileId,
+      sitePhotoDriveViewLink,
+      sitePhotoFileName,
+      sitePhotoMimeType,
       lastSubmittedAt: nowFormatted,
       isPartitionOpened,
       partitionOpenedAt: isPartitionOpened ? (partitionOpenedAt || nowFormatted) : undefined,
-      partitionOpenedBy: isPartitionOpened ? (partitionOpenedBy || reporterName.trim() || currentUser?.name) : undefined,
+      partitionOpenedBy: isPartitionOpened ? (partitionOpenedBy || finalReporterName) : undefined,
     });
 
     setSubmissionModalData({
       submittedAt: nowFormatted,
-      reporterName: reporterName.trim(),
+      reporterName: finalReporterName,
       storeName: finalStoreName,
       unitNo: finalUnitNo,
       branchCode: activeBranchId,
@@ -416,6 +562,92 @@ export const ProgressInputView: React.FC = () => {
   const storeAverage = Math.round(
     (progress.electrical + progress.hvac + progress.sanitary + progress.overallSystems + progress.architectural) / 5
   );
+
+  // Saved baseline average from Google Sheet / prior record for currently selected store
+  const getAverageProgress = (p: WorkProgress) =>
+    Math.round((p.electrical + p.hvac + p.sanitary + p.overallSystems + p.architectural) / 5);
+
+  const selectedSavedProgress: WorkProgress = selectedStore?.progress || {
+    electrical: 0,
+    hvac: 0,
+    sanitary: 0,
+    overallSystems: 0,
+    architectural: 0,
+  };
+  const selectedSavedAverage = getAverageProgress(selectedSavedProgress);
+  const selectedPrevRecord = selectedStore?.previousProgress;
+  const selectedPrevAverage = selectedPrevRecord ? getAverageProgress(selectedPrevRecord) : null;
+
+  const progressCategories: Array<{
+    key: keyof WorkProgress;
+    shortLabel: string;
+    label: string;
+    colorText: string;
+    colorBg: string;
+    colorBorder: string;
+  }> = [
+    { key: 'electrical', shortLabel: 'ไฟฟ้า', label: 'ไฟฟ้า', colorText: 'text-amber-700', colorBg: 'bg-amber-50', colorBorder: 'border-amber-200' },
+    { key: 'hvac', shortLabel: 'แอร์', label: 'ปรับอากาศ', colorText: 'text-cyan-700', colorBg: 'bg-cyan-50', colorBorder: 'border-cyan-200' },
+    { key: 'sanitary', shortLabel: 'สุขาฯ', label: 'สุขาภิบาล', colorText: 'text-teal-700', colorBg: 'bg-teal-50', colorBorder: 'border-teal-200' },
+    { key: 'overallSystems', shortLabel: 'ระบบ', label: 'รวมระบบ', colorText: 'text-indigo-700', colorBg: 'bg-indigo-50', colorBorder: 'border-indigo-200' },
+    { key: 'architectural', shortLabel: 'อาคาร', label: 'สถาปัตย์', colorText: 'text-rose-700', colorBg: 'bg-rose-50', colorBorder: 'border-rose-200' },
+  ];
+
+  // Compact inline badge showing the latest saved % (from user's last Save) and live delta while editing
+  const renderBaselineTag = (field: keyof WorkProgress) => {
+    const savedVal = selectedSavedProgress[field] ?? 0;
+    const editedVal = progress[field] ?? 0;
+    const diff = editedVal - savedVal;
+    const earlierVal = selectedPrevRecord?.[field];
+    const hasSavedTimestamp = Boolean(selectedStore?.lastSubmittedAt);
+    const savedAtLabel = selectedStore?.lastSubmittedAt || selectedStore?.updatedAt;
+    const tooltipParts = [
+      `บันทึกล่าสุด: ${savedVal}%`,
+      savedAtLabel ? `เมื่อ ${savedAtLabel}` : '',
+      earlierVal !== undefined && earlierVal !== savedVal ? `ก่อนหน้านี้: ${earlierVal}%` : '',
+      syncConfig.isConnected ? 'แหล่งข้อมูล: Google Sheet' : 'แหล่งข้อมูล: ในเครื่อง',
+    ].filter(Boolean);
+
+    return (
+      <div className="flex items-center flex-wrap gap-1 mt-0.5">
+        <span
+          className={`inline-flex items-center gap-0.5 text-[9.5px] font-bold rounded px-1.5 py-0.5 leading-none font-mono border ${
+            hasSavedTimestamp
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-white text-slate-600 border-slate-200'
+          }`}
+          title={tooltipParts.join(' • ')}
+        >
+          {hasSavedTimestamp ? (
+            <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+          ) : (
+            <History className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+          )}
+          <span>บันทึกล่าสุด: {savedVal}%</span>
+        </span>
+        {earlierVal !== undefined && earlierVal !== savedVal && (
+          <span
+            className="inline-flex items-center text-[9px] font-medium text-slate-400 font-mono leading-none"
+            title={`ครั้งก่อนบันทึก ${savedVal}% เคยอยู่ที่ ${earlierVal}%`}
+          >
+            (ก่อนหน้า {earlierVal}%)
+          </span>
+        )}
+        {diff !== 0 && (
+          <span
+            className={`inline-flex items-center gap-0.5 text-[9.5px] font-black font-mono px-1 py-0.5 rounded leading-none ${
+              diff > 0
+                ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
+                : 'bg-rose-100 text-rose-700 border border-rose-200'
+            }`}
+          >
+            {diff > 0 ? <ArrowUpRight className="w-2.5 h-2.5" /> : <ArrowDownRight className="w-2.5 h-2.5" />}
+            {diff > 0 ? `+${diff}%` : `${diff}%`}
+          </span>
+        )}
+      </div>
+    );
+  };
 
   // Status badge styling helper
   const getStatusBadge = (st: StoreStatus) => {
@@ -565,6 +797,46 @@ export const ProgressInputView: React.FC = () => {
             </div>
           </div>
 
+          {/* Google Sheet Previous Progress Sync Strip (Applies to all 6 branches) */}
+          <div className={`px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 text-[10.5px] ${
+            syncConfig.isConnected
+              ? 'bg-emerald-50/80 border-emerald-200 text-emerald-800'
+              : 'bg-slate-50 border-slate-200 text-slate-600'
+          }`}>
+            <div className="flex items-center space-x-1.5 min-w-0">
+              <Database className={`w-3.5 h-3.5 shrink-0 ${syncConfig.isConnected ? 'text-emerald-600' : 'text-slate-400'}`} />
+              <span className="font-bold truncate">
+                {syncConfig.isConnected
+                  ? `ดึง % ก่อนหน้าจาก Google Sheet${syncConfig.lastSyncedAt ? ` (${syncConfig.lastSyncedAt})` : ''}`
+                  : 'แสดง % บันทึกก่อนหน้าจากข้อมูลในเครื่อง'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handlePullLatestFromSheet(false)}
+              disabled={isPullingSheet}
+              className={`px-2 py-0.5 rounded-lg font-bold flex items-center space-x-1 shrink-0 border transition cursor-pointer disabled:opacity-50 ${
+                syncConfig.isConnected
+                  ? 'bg-white hover:bg-emerald-100/70 text-emerald-700 border-emerald-200'
+                  : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+              }`}
+              title="ดึงข้อมูลความคืบหน้าก่อนหน้าล่าสุดจาก Google Sheet"
+            >
+              <RefreshCw className={`w-2.5 h-2.5 ${isPullingSheet ? 'animate-spin' : ''}`} />
+              <span>ดึงล่าสุด</span>
+            </button>
+          </div>
+
+          {sheetPullNotice && (
+            <div className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border animate-fade-in ${
+              sheetPullNotice.type === 'ok'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}>
+              {sheetPullNotice.text}
+            </div>
+          )}
+
           {/* Store List Header & Search */}
           <div className="space-y-2">
             <div className="flex items-center justify-between pb-1.5">
@@ -658,7 +930,7 @@ export const ProgressInputView: React.FC = () => {
                     }}
                     className={`p-3 rounded-xl border transition-all cursor-pointer select-none text-left relative flex flex-col justify-between space-y-2 ${
                       isSelected
-                        ? 'bg-blue-950 text-white border-amber-400 shadow-md ring-2 ring-amber-400/20'
+                        ? 'bg-emerald-50 text-slate-900 border-emerald-400 shadow-sm ring-2 ring-emerald-300/40'
                         : 'bg-slate-50/70 hover:bg-white text-slate-800 border-slate-200/90 hover:border-amber-300'
                     }`}
                   >
@@ -670,7 +942,7 @@ export const ProgressInputView: React.FC = () => {
                             className="w-2 h-2 rounded-full shrink-0" 
                             style={{ backgroundColor: statusBadge.dot }} 
                           />
-                          <h4 className={`text-xs font-black truncate max-w-[140px] sm:max-w-[200px] ${isSelected ? 'text-white' : 'text-slate-900'}`}>
+                          <h4 className={`text-xs font-black truncate max-w-[140px] sm:max-w-[200px] ${isSelected ? 'text-emerald-950' : 'text-slate-900'}`}>
                             {s.storeName}
                           </h4>
 
@@ -684,7 +956,7 @@ export const ProgressInputView: React.FC = () => {
                             }}
                             className={`h-5 px-1.5 rounded transition inline-flex items-center space-x-0.5 text-[9px] font-bold border shrink-0 ${
                               isSelected
-                                ? 'bg-amber-400 text-slate-950 border-amber-300 hover:bg-amber-300'
+                                ? 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-100 shadow-2xs'
                                 : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 shadow-2xs'
                             }`}
                             title="แก้ไขข้อมูลร้านค้านี้"
@@ -693,43 +965,42 @@ export const ProgressInputView: React.FC = () => {
                             <span>แก้ไข</span>
                           </button>
                         </div>
-                        <p className={`text-[10px] mt-0.5 truncate ${isSelected ? 'text-amber-200/80' : 'text-slate-500'}`}>
+                        <p className={`text-[10px] mt-0.5 truncate ${isSelected ? 'text-emerald-800/80' : 'text-slate-500'}`}>
                           Unit {s.unitNo || '-'} • ชั้น {storeFloor} • {s.category || 'ทั่วไป'}
                         </p>
                       </div>
 
                       <div className="flex flex-col items-end shrink-0 min-w-[44px]">
-                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold leading-none ${
-                          isSelected 
-                            ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40' 
-                            : statusBadge.bg
-                        }`}>
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold leading-none ${statusBadge.bg}`}>
                           {statusBadge.label}
                         </span>
-                        <span className={`text-xs font-black font-mono mt-0.5 leading-none ${isSelected ? 'text-amber-300' : 'text-slate-900'}`}>
+                        <span
+                          className={`text-xs font-black font-mono mt-0.5 leading-none ${isSelected ? 'text-emerald-900' : 'text-slate-900'}`}
+                          title={`ความคืบหน้าเฉลี่ยล่าสุดที่บันทึก: ${avg}%`}
+                        >
                           {avg}%
                         </span>
                       </div>
                     </div>
 
                     {/* Partition Status Badge & Quick Action */}
-                    <div className="flex items-center justify-between pt-0.5 border-t border-slate-200/60 dark:border-slate-800">
+                    <div className={`flex items-center justify-between pt-1 border-t ${isSelected ? 'border-emerald-200/80' : 'border-slate-200/60'}`}>
                       <div className="flex items-center space-x-1 min-w-0">
                         {s.isPartitionOpened ? (
                           <>
                             {getStorePartitionStatus(s).isDay1 ? (
                               <span className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-black ${
-                                isSelected 
-                                  ? 'bg-emerald-400/30 text-emerald-300 border border-emerald-400/50' 
+                                isSelected
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                                   : 'bg-emerald-50 text-emerald-800 border border-emerald-300'
                               }`}>
-                                <DoorOpen className="w-3 h-3 text-emerald-500 shrink-0" />
+                                <DoorOpen className="w-3 h-3 text-emerald-600 shrink-0" />
                                 <span className="truncate">เปิดแล้ว (วันที่ 1)</span>
                               </span>
                             ) : (
                               <span className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-black ${
-                                isSelected 
-                                  ? 'bg-teal-400/30 text-teal-300 border border-teal-400/50' 
+                                isSelected
+                                  ? 'bg-teal-100 text-teal-800 border border-teal-300'
                                   : 'bg-teal-50 text-teal-800 border border-teal-300'
                               }`}>
                                 <DoorOpen className="w-3 h-3 text-teal-600 shrink-0" />
@@ -739,8 +1010,8 @@ export const ProgressInputView: React.FC = () => {
                           </>
                         ) : (
                           <span className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold ${
-                            isSelected 
-                              ? 'bg-slate-900/60 text-slate-400 border border-slate-700' 
+                            isSelected
+                              ? 'bg-white/90 text-slate-600 border border-emerald-200'
                               : 'bg-slate-100 text-slate-500 border border-slate-200'
                           }`}>
                             <Lock className="w-2.5 h-2.5 text-slate-400 shrink-0" />
@@ -758,10 +1029,10 @@ export const ProgressInputView: React.FC = () => {
                         className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md transition flex items-center space-x-1 shadow-2xs ${
                           s.isPartitionOpened
                             ? isSelected
-                              ? 'bg-emerald-800/60 text-emerald-200 hover:bg-emerald-700 border border-emerald-500/40'
+                              ? 'bg-emerald-600 text-white hover:bg-emerald-700 border border-emerald-600'
                               : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 border border-emerald-300'
                             : isSelected
-                            ? 'bg-amber-400/20 text-amber-300 hover:bg-amber-400/30 border border-amber-400/40'
+                            ? 'bg-white text-emerald-700 hover:bg-emerald-100 border border-emerald-300'
                             : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200'
                         }`}
                         title={s.isPartitionOpened ? 'คลิกเพื่อเปลี่ยนเป็นปิด Partition' : 'คลิกเพื่อบันทึกร้านค้าเปิด Partition เรียบร้อยและตั้งค่างาน 100%'}
@@ -773,86 +1044,155 @@ export const ProgressInputView: React.FC = () => {
 
                     {/* Progress Bar */}
                     <div className="space-y-1">
-                      <div className={`w-full h-1.5 rounded-full overflow-hidden ${isSelected ? 'bg-slate-800' : 'bg-slate-200'}`}>
+                      <div className={`w-full h-1.5 rounded-full overflow-hidden ${isSelected ? 'bg-emerald-100' : 'bg-slate-200'}`}>
                         <div
                           className={`h-full rounded-full transition-all ${
                             avg >= 100 
-                              ? 'bg-emerald-400' 
+                              ? 'bg-emerald-500' 
                               : avg >= 60 
                               ? 'bg-amber-400' 
-                              : 'bg-blue-400'
+                              : 'bg-emerald-400'
                           }`}
                           style={{ width: `${avg}%` }}
                         />
                       </div>
 
-                      {/* 5 Discipline Mini Badges with larger icons and high contrast */}
-                      <div className="grid grid-cols-5 gap-1.5 pt-1">
-                        <div 
-                          className={`flex items-center justify-center space-x-1 py-1 px-1 rounded-lg border text-[11px] font-mono font-black transition-all ${
-                            isSelected 
-                              ? 'bg-amber-950/80 border-amber-500/60 text-amber-300 shadow-xs' 
-                              : 'bg-amber-50 border-amber-200 text-amber-800'
-                          }`}
-                          title={`ระบบไฟฟ้า: ${s.progress.electrical}%`}
-                        >
-                          <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                          <span>{s.progress.electrical}%</span>
+                      {/* 5 Discipline Mini Badges with current % and previous saved % */}
+                      <div className="grid grid-cols-5 gap-1 pt-1">
+                        {([
+                          {
+                            key: 'electrical' as const,
+                            label: 'ไฟฟ้า',
+                            Icon: Zap,
+                            iconColor: 'text-amber-500',
+                            selectedCls: 'bg-white/95 border-amber-200 text-amber-800 shadow-2xs',
+                            normalCls: 'bg-amber-50 border-amber-200 text-amber-800',
+                          },
+                          {
+                            key: 'hvac' as const,
+                            label: 'ปรับอากาศ (HVAC)',
+                            Icon: Wind,
+                            iconColor: 'text-cyan-500',
+                            selectedCls: 'bg-white/95 border-cyan-200 text-cyan-800 shadow-2xs',
+                            normalCls: 'bg-cyan-50 border-cyan-200 text-cyan-800',
+                          },
+                          {
+                            key: 'sanitary' as const,
+                            label: 'สุขาภิบาล',
+                            Icon: Droplet,
+                            iconColor: 'text-teal-500',
+                            selectedCls: 'bg-white/95 border-teal-200 text-teal-800 shadow-2xs',
+                            normalCls: 'bg-teal-50 border-teal-200 text-teal-800',
+                          },
+                          {
+                            key: 'overallSystems' as const,
+                            label: 'งานระบบรวม',
+                            Icon: Cpu,
+                            iconColor: 'text-indigo-500',
+                            selectedCls: 'bg-white/95 border-indigo-200 text-indigo-800 shadow-2xs',
+                            normalCls: 'bg-indigo-50 border-indigo-200 text-indigo-800',
+                          },
+                          {
+                            key: 'architectural' as const,
+                            label: 'งานอาคาร/สถาปัตย์',
+                            Icon: Building2,
+                            iconColor: 'text-rose-500',
+                            selectedCls: 'bg-white/95 border-rose-200 text-rose-800 shadow-2xs',
+                            normalCls: 'bg-rose-50 border-rose-200 text-rose-800',
+                          },
+                        ]).map(({ key, label, Icon, iconColor, selectedCls, normalCls }) => {
+                          const currVal = s.progress[key] ?? 0;
+                          const prevVal = s.previousProgress?.[key];
+                          const delta = prevVal !== undefined ? currVal - prevVal : 0;
+                          return (
+                            <div
+                              key={key}
+                              className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg border font-mono transition-all ${
+                                isSelected ? selectedCls : normalCls
+                              }`}
+                              title={
+                                prevVal !== undefined
+                                  ? `${label}: ล่าสุด ${currVal}% (ก่อนหน้า ${prevVal}%${delta !== 0 ? `, ${delta > 0 ? '+' : ''}${delta}%` : ''})`
+                                  : `${label}: บันทึกล่าสุด ${currVal}%${syncConfig.isConnected ? ' (Google Sheet)' : ''}`
+                              }
+                            >
+                              <div className="flex items-center justify-center space-x-0.5 text-[11px] font-black leading-none">
+                                <Icon className={`w-3 h-3 ${iconColor} shrink-0`} />
+                                <span>{currVal}%</span>
+                              </div>
+                                <span
+                                  className="text-[8.5px] font-bold leading-none mt-0.5 whitespace-nowrap text-slate-500"
+                                >
+                                  {prevVal !== undefined && delta !== 0 ? (
+                                    <>
+                                      ก่อน {prevVal}%
+                                      <span className={delta > 0 ? ' text-emerald-700' : ' text-rose-600'}>
+                                        {delta > 0 ? ` +${delta}` : ` ${delta}`}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className={s.lastSubmittedAt ? 'text-emerald-700' : 'opacity-75'}>
+                                      ล่าสุด
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                            );
+                          })}
+                      </div>
+
+                      {/* Latest Saved Progress Summary, Timestamp & Reporter */}
+                      <div className={`pt-1 space-y-0.5 text-[9.5px] ${
+                        isSelected ? 'text-emerald-900/80' : 'text-slate-500'
+                      }`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                            {s.lastSubmittedAt ? (
+                              <CheckCircle2 className="w-2.5 h-2.5 shrink-0 text-emerald-600" />
+                            ) : (
+                              <History className="w-2.5 h-2.5 shrink-0 opacity-80" />
+                            )}
+                            <span className="truncate font-mono">
+                              ล่าสุดเฉลี่ย{' '}
+                              <strong className={isSelected ? 'text-emerald-950' : 'text-slate-900'}>
+                                {avg}%
+                              </strong>
+                              {s.previousProgress && getAverageProgress(s.previousProgress) !== avg && (
+                                <span className={isSelected ? 'text-emerald-700/80' : 'text-slate-400'}>
+                                  {' '}(ก่อนหน้า {getAverageProgress(s.previousProgress)}%)
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded font-bold shrink-0 text-[8.5px] ${
+                            syncConfig.isConnected
+                              ? isSelected
+                                ? 'bg-white text-emerald-700 border border-emerald-300'
+                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : isSelected
+                              ? 'bg-white text-slate-600 border border-emerald-200'
+                              : 'bg-slate-100 text-slate-500 border border-slate-200'
+                          }`}>
+                            {syncConfig.isConnected ? 'Google Sheet' : 'ในเครื่อง'}
+                          </span>
                         </div>
 
-                        <div 
-                          className={`flex items-center justify-center space-x-1 py-1 px-1 rounded-lg border text-[11px] font-mono font-black transition-all ${
-                            isSelected 
-                              ? 'bg-cyan-950/80 border-cyan-500/60 text-cyan-300 shadow-xs' 
-                              : 'bg-cyan-50 border-cyan-200 text-cyan-800'
-                          }`}
-                          title={`ระบบปรับอากาศ (HVAC): ${s.progress.hvac}%`}
-                        >
-                          <Wind className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-                          <span>{s.progress.hvac}%</span>
-                        </div>
-
-                        <div 
-                          className={`flex items-center justify-center space-x-1 py-1 px-1 rounded-lg border text-[11px] font-mono font-black transition-all ${
-                            isSelected 
-                              ? 'bg-teal-950/80 border-teal-500/60 text-teal-300 shadow-xs' 
-                              : 'bg-teal-50 border-teal-200 text-teal-800'
-                          }`}
-                          title={`ระบบสุขาภิบาล: ${s.progress.sanitary}%`}
-                        >
-                          <Droplet className="w-3.5 h-3.5 text-teal-500 shrink-0" />
-                          <span>{s.progress.sanitary}%</span>
-                        </div>
-
-                        <div 
-                          className={`flex items-center justify-center space-x-1 py-1 px-1 rounded-lg border text-[11px] font-mono font-black transition-all ${
-                            isSelected 
-                              ? 'bg-indigo-950/80 border-indigo-500/60 text-indigo-300 shadow-xs' 
-                              : 'bg-indigo-50 border-indigo-200 text-indigo-800'
-                          }`}
-                          title={`งานระบบรวม: ${s.progress.overallSystems}%`}
-                        >
-                          <Cpu className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                          <span>{s.progress.overallSystems}%</span>
-                        </div>
-
-                        <div 
-                          className={`flex items-center justify-center space-x-1 py-1 px-1 rounded-lg border text-[11px] font-mono font-black transition-all ${
-                            isSelected 
-                              ? 'bg-rose-950/80 border-rose-500/60 text-rose-300 shadow-xs' 
-                              : 'bg-rose-50 border-rose-200 text-rose-800'
-                          }`}
-                          title={`งานอาคาร/สถาปัตย์: ${s.progress.architectural}%`}
-                        >
-                          <Building2 className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                          <span>{s.progress.architectural}%</span>
+                        <div className={`flex items-center justify-between gap-2 text-[9px] ${
+                          isSelected ? 'text-emerald-900/80' : 'text-slate-500'
+                        }`}>
+                          <span className="truncate" title={`ผู้บันทึกล่าสุด: ${s.reporterName || '-'}`}>
+                            โดย: <strong className={isSelected ? 'text-emerald-950' : 'text-slate-700'}>{s.reporterName || '-'}</strong>
+                          </span>
+                          <span className="font-mono shrink-0" title="วันเวลาที่บันทึกล่าสุด">
+                            {s.lastSubmittedAt || s.updatedAt || '-'}
+                          </span>
                         </div>
                       </div>
                     </div>
 
                     {/* Right active indicator chevron */}
                     {isSelected && (
-                      <div className="absolute -right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shadow-md hidden lg:flex">
+                      <div className="absolute -right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md hidden lg:flex">
                         <ChevronRight className="w-3.5 h-3.5" />
                       </div>
                     )}
@@ -1195,7 +1535,7 @@ export const ProgressInputView: React.FC = () => {
                 )}
               </div>
 
-              {/* 5 COMPACT PROGRESS INPUT TOPICS (Row 4 - Clean Single Line Rows Without Sliders) */}
+              {/* 5 COMPACT PROGRESS INPUT TOPICS (Row 4 - With Previous Progress From Google Sheet) */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between px-1">
                   <h4 className="text-[11px] font-black text-slate-800 flex items-center space-x-1">
@@ -1213,13 +1553,82 @@ export const ProgressInputView: React.FC = () => {
                   </button>
                 </div>
 
+                {/* Previous Progress Summary Box (Separated by Work Category, Pulled from Google Sheet) */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center space-x-1.5 min-w-0">
+                      <History className="w-3.5 h-3.5 text-blue-900 shrink-0" />
+                      <span className="text-[11px] font-black text-slate-800">
+                        ความคืบหน้าก่อนหน้าที่บันทึกไว้
+                      </span>
+                      <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                        syncConfig.isConnected
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-white text-slate-500 border-slate-200'
+                      }`}>
+                        {syncConfig.isConnected ? 'Google Sheet' : 'ข้อมูลในเครื่อง'}
+                      </span>
+                    </div>
+                    <div className="flex items-center space-x-2 text-[10px] text-slate-500">
+                      <span className="font-mono">
+                        ล่าสุด: <strong className="text-slate-700">{selectedStore.lastSubmittedAt || selectedStore.updatedAt || '-'}</strong>
+                      </span>
+                      {selectedPrevAverage !== null && (
+                        <span className="font-mono text-slate-400">
+                          (ก่อนหน้า {selectedPrevAverage}% → {selectedSavedAverage}%)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {progressCategories.map(({ key, label, colorText, colorBg, colorBorder }) => {
+                      const savedVal = selectedSavedProgress[key] ?? 0;
+                      const earlierVal = selectedPrevRecord?.[key];
+                      const currentInputVal = progress[key] ?? 0;
+                      const diff = currentInputVal - savedVal;
+                      return (
+                        <div
+                          key={key}
+                          className={`${colorBg} border ${colorBorder} rounded-lg px-1.5 py-1 text-center`}
+                        >
+                          <div className="text-[9.5px] font-bold text-slate-600 truncate leading-tight">
+                            {label}
+                          </div>
+                          <div className={`text-xs font-black font-mono leading-tight mt-0.5 ${colorText}`}>
+                            {savedVal}%
+                          </div>
+                          {diff !== 0 ? (
+                            <div className={`text-[8.5px] font-black font-mono leading-none mt-0.5 ${
+                              diff > 0 ? 'text-emerald-700' : 'text-rose-600'
+                            }`}>
+                              {diff > 0 ? `→ ${currentInputVal}% (+${diff})` : `→ ${currentInputVal}% (${diff})`}
+                            </div>
+                          ) : earlierVal !== undefined && earlierVal !== savedVal ? (
+                            <div className="text-[8.5px] font-mono text-slate-500 leading-none mt-0.5">
+                              เดิม {earlierVal}%
+                            </div>
+                          ) : (
+                            <div className="text-[8.5px] text-slate-400 leading-none mt-0.5">
+                              คงเดิม
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* 1. ไฟฟ้า (Electrical) */}
                 <div className="bg-slate-50/80 hover:bg-slate-50 border border-amber-200/80 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 shadow-2xs transition">
                   <div className="flex items-center space-x-2 min-w-0 flex-1">
                     <div className="w-5 h-5 rounded-md bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
                       <Zap className="w-3.5 h-3.5" />
                     </div>
-                    <span className="text-xs font-black text-slate-900 truncate">1. ไฟฟ้า (Electrical)</span>
+                    <div className="min-w-0">
+                      <span className="text-xs font-black text-slate-900 truncate block leading-tight">1. ไฟฟ้า (Electrical)</span>
+                      {renderBaselineTag('electrical')}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -1245,7 +1654,10 @@ export const ProgressInputView: React.FC = () => {
                     <div className="w-5 h-5 rounded-md bg-cyan-100 text-cyan-600 flex items-center justify-center shrink-0">
                       <Wind className="w-3.5 h-3.5" />
                     </div>
-                    <span className="text-xs font-black text-slate-900 truncate">2. ปรับอากาศ (HVAC)</span>
+                    <div className="min-w-0">
+                      <span className="text-xs font-black text-slate-900 truncate block leading-tight">2. ปรับอากาศ (HVAC)</span>
+                      {renderBaselineTag('hvac')}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -1271,7 +1683,10 @@ export const ProgressInputView: React.FC = () => {
                     <div className="w-5 h-5 rounded-md bg-teal-100 text-teal-600 flex items-center justify-center shrink-0">
                       <Droplet className="w-3.5 h-3.5" />
                     </div>
-                    <span className="text-xs font-black text-slate-900 truncate">3. สุขาภิบาล (Sanitary)</span>
+                    <div className="min-w-0">
+                      <span className="text-xs font-black text-slate-900 truncate block leading-tight">3. สุขาภิบาล (Sanitary)</span>
+                      {renderBaselineTag('sanitary')}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -1298,10 +1713,8 @@ export const ProgressInputView: React.FC = () => {
                       <Cpu className="w-3.5 h-3.5" />
                     </div>
                     <div className="min-w-0">
-                      <span className="text-xs font-black text-slate-900 truncate block">4. รวมระบบ (Overall)</span>
-                      <span className="text-[9px] text-indigo-600 font-medium block truncate">
-                        * เฉลี่ยไฟฟ้า+แอร์+สุขาภิบาล
-                      </span>
+                      <span className="text-xs font-black text-slate-900 truncate block leading-tight">4. รวมระบบ (Overall)</span>
+                      {renderBaselineTag('overallSystems')}
                     </div>
                   </div>
 
@@ -1328,7 +1741,10 @@ export const ProgressInputView: React.FC = () => {
                     <div className="w-5 h-5 rounded-md bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
                       <Building2 className="w-3.5 h-3.5" />
                     </div>
-                    <span className="text-xs font-black text-slate-900 truncate">5. อาคาร/สถาปัตย์ (Arch)</span>
+                    <div className="min-w-0">
+                      <span className="text-xs font-black text-slate-900 truncate block leading-tight">5. อาคาร/สถาปัตย์ (Arch)</span>
+                      {renderBaselineTag('architectural')}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -1352,15 +1768,19 @@ export const ProgressInputView: React.FC = () => {
               {/* COMPACT METADATA GRID */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-0.5 text-xs">
                 
-                {/* Reporter Staff Name Field */}
+                {/* Reporter Staff Name Field (Locked to Logged-in User) */}
                 <div>
                   <label className="block text-[10px] font-bold text-slate-700 mb-0.5 flex items-center justify-between">
                     <span>
                       ผู้รายงาน <span className="text-rose-500 font-black">*</span>
                     </span>
-                    {reporterNameError && (
+                    {reporterNameError ? (
                       <span className="text-[9px] text-rose-600 font-bold">
-                        ⚠️ ระบุชื่อ
+                        ⚠️ ไม่พบชื่อผู้ใช้
+                      </span>
+                    ) : (
+                      <span className="text-[9px] text-slate-400 font-medium">
+                        ตามบัญชีที่เข้าสู่ระบบ
                       </span>
                     )}
                   </label>
@@ -1368,19 +1788,17 @@ export const ProgressInputView: React.FC = () => {
                     <input
                       id="reporterNameInput"
                       type="text"
-                      value={reporterName}
-                      onChange={(e) => {
-                        setReporterName(e.target.value);
-                        if (e.target.value.trim()) setReporterNameError(false);
-                      }}
-                      placeholder="ชื่อเจ้าหน้าที่ OP..."
-                      className={`w-full bg-slate-50 rounded-lg px-2.5 py-1 text-xs font-medium focus:outline-none transition h-7.5 ${
+                      value={loggedInReporterName || reporterName}
+                      readOnly
+                      title="ดึงชื่อผู้รายงานจากผู้ใช้งานที่เข้าสู่ระบบปัจจุบันโดยอัตโนมัติ"
+                      placeholder="ชื่อผู้ใช้งานที่เข้าสู่ระบบ..."
+                      className={`w-full rounded-lg pl-2.5 pr-7 py-1 text-xs font-semibold focus:outline-none transition h-7.5 cursor-not-allowed ${
                         reporterNameError
                           ? 'border-2 border-rose-500 bg-rose-50 text-rose-900'
-                          : 'border border-slate-200 focus:ring-1 focus:ring-amber-500 focus:bg-white'
+                          : 'bg-slate-100 border border-slate-200 text-slate-700'
                       }`}
                     />
-                    <User className="w-3 h-3 text-slate-400 absolute right-2 top-2 pointer-events-none" />
+                    <User className="w-3 h-3 text-slate-500 absolute right-2 top-2 pointer-events-none" />
                   </div>
                 </div>
 
@@ -1455,7 +1873,24 @@ export const ProgressInputView: React.FC = () => {
                 <SitePhotoUploader
                   value={sitePhotoUrl}
                   onChange={setSitePhotoUrl}
-                  label="แนบรูปถ่ายหน้างานล่าสุด"
+                  driveViewLink={sitePhotoDriveViewLink}
+                  fileName={sitePhotoFileName}
+                  mimeType={sitePhotoMimeType}
+                  storeNameHint={storeNameEdit || selectedStore?.storeName}
+                  onFileUploaded={(meta) => {
+                    if (meta) {
+                      setSitePhotoDriveFileId(meta.driveFileId);
+                      setSitePhotoDriveViewLink(meta.driveViewLink);
+                      setSitePhotoFileName(meta.fileName);
+                      setSitePhotoMimeType(meta.mimeType);
+                    } else {
+                      setSitePhotoDriveFileId(undefined);
+                      setSitePhotoDriveViewLink(undefined);
+                      setSitePhotoFileName(undefined);
+                      setSitePhotoMimeType(undefined);
+                    }
+                  }}
+                  label="แนบรูปถ่ายหน้างานล่าสุด (.jpg, .png, .heic)"
                 />
               </div>
 
@@ -1507,6 +1942,269 @@ export const ProgressInputView: React.FC = () => {
           initialStore={editingStoreForModal}
         />
       )}
+
+      {/* Open Partition 2-Step Modal (Date Picker -> Confirmation Notification) */}
+      {partitionModalStore && (() => {
+        const maxDay = getDaysInMonth(openYear, openMonth);
+        const safeDay = Math.min(Math.max(1, openDay), maxDay);
+        const currentYearAD = new Date().getFullYear();
+        const yearOptions = Array.from({ length: 7 }, (_, i) => currentYearAD - 3 + i);
+        const dayOptions = Array.from({ length: maxDay }, (_, i) => i + 1);
+        const thaiPreview = formatSelectedThaiDate(safeDay, openMonth, openYear);
+        const isoPreview = `${openYear}-${String(openMonth).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+        const prevProg = partitionModalStore.progress;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-fade-in"
+            onClick={closePartitionModal}
+          >
+            <div
+              className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div className={`px-5 py-4 flex items-center justify-between border-b ${
+                partitionModalStep === 'date'
+                  ? 'bg-emerald-50 border-emerald-200'
+                  : 'bg-amber-50 border-amber-200'
+              }`}>
+                <div className="flex items-center space-x-2.5 min-w-0">
+                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white shadow-xs ${
+                    partitionModalStep === 'date' ? 'bg-emerald-600' : 'bg-amber-500'
+                  }`}>
+                    {partitionModalStep === 'date' ? (
+                      <Calendar className="w-5 h-5" />
+                    ) : (
+                      <AlertTriangle className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-black text-slate-900 truncate">
+                      {partitionModalStep === 'date'
+                        ? 'ระบุวันเปิด Partition'
+                        : 'ยืนยันการบันทึกเปิด Partition'}
+                    </h3>
+                    <p className="text-[11px] text-slate-600 truncate">
+                      {partitionModalStore.storeName} • Unit {partitionModalStore.unitNo || '-'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closePartitionModal}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white/80 transition cursor-pointer"
+                  aria-label="ปิดหน้าต่าง"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Step Indicator */}
+              <div className="px-5 pt-3 flex items-center gap-2 text-[10.5px] font-bold">
+                <span className={`px-2 py-0.5 rounded-full ${
+                  partitionModalStep === 'date'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-emerald-100 text-emerald-700'
+                }`}>
+                  1. เลือก วัน/เดือน/ปี
+                </span>
+                <ChevronRight className="w-3 h-3 text-slate-400" />
+                <span className={`px-2 py-0.5 rounded-full ${
+                  partitionModalStep === 'confirm'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-slate-100 text-slate-500'
+                }`}>
+                  2. ยืนยันบันทึก 100%
+                </span>
+              </div>
+
+              {partitionModalStep === 'date' ? (
+                <div className="p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-700">
+                      เลือก วัน / เดือน / ปี (พ.ศ.) ที่เปิด Partition
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const t = new Date();
+                        setOpenYear(t.getFullYear());
+                        setOpenMonth(t.getMonth() + 1);
+                        setOpenDay(t.getDate());
+                      }}
+                      className="text-[10.5px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-lg transition cursor-pointer"
+                    >
+                      วันนี้
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                        วัน (Day)
+                      </label>
+                      <select
+                        value={safeDay}
+                        onChange={(e) => setOpenDay(parseInt(e.target.value, 10))}
+                        className="w-full h-10 bg-slate-50 border border-slate-300 rounded-xl px-2.5 text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white font-mono"
+                      >
+                        {dayOptions.map((d) => (
+                          <option key={d} value={d}>
+                            {String(d).padStart(2, '0')}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                        เดือน (Month)
+                      </label>
+                      <select
+                        value={openMonth}
+                        onChange={(e) => {
+                          const nextM = parseInt(e.target.value, 10);
+                          setOpenMonth(nextM);
+                          const limit = getDaysInMonth(openYear, nextM);
+                          if (openDay > limit) setOpenDay(limit);
+                        }}
+                        className="w-full h-10 bg-slate-50 border border-slate-300 rounded-xl px-2 text-xs font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white"
+                      >
+                        {THAI_MONTHS.map((mName, idx) => (
+                          <option key={mName} value={idx + 1}>
+                            {idx + 1}. {mName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                        ปี พ.ศ. (Year)
+                      </label>
+                      <select
+                        value={openYear}
+                        onChange={(e) => {
+                          const nextY = parseInt(e.target.value, 10);
+                          setOpenYear(nextY);
+                          const limit = getDaysInMonth(nextY, openMonth);
+                          if (openDay > limit) setOpenDay(limit);
+                        }}
+                        className="w-full h-10 bg-slate-50 border border-slate-300 rounded-xl px-2.5 text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white font-mono"
+                      >
+                        {yearOptions.map((yAD) => (
+                          <option key={yAD} value={yAD}>
+                            {yAD + 543}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Date Preview */}
+                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between text-xs">
+                    <span className="text-emerald-800 font-semibold">วันที่ที่เลือก:</span>
+                    <span className="font-black text-emerald-950 font-mono">
+                      {thaiPreview} ({isoPreview})
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={closePartitionModal}
+                      className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+                    >
+                      ยกเลิก
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPartitionModalStep('confirm')}
+                      className="px-4 py-2 rounded-xl text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm flex items-center space-x-1.5 transition cursor-pointer"
+                    >
+                      <span>ถัดไป: ตรวจสอบการบันทึก</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-5 space-y-4">
+                  {/* Notification Confirmation Prompt */}
+                  <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-3.5 space-y-1.5">
+                    <div className="flex items-center space-x-2 text-amber-900 font-black text-xs">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>แจ้งเตือน: ต้องการทำการบันทึกเปิด Partition จริงหรือไม่?</span>
+                    </div>
+                    <p className="text-[11px] text-amber-800/90 leading-relaxed">
+                      เมื่อกดยืนยัน ระบบจะบันทึกวันที่เปิด Partition และปรับความก้าวหน้างานทั้ง 5 หมวดให้ครบ <strong className="text-emerald-700">100%</strong> พร้อมเปลี่ยนสถานะร้านเป็น <strong className="text-emerald-700">เปิดแล้ว</strong> ทันที
+                    </p>
+                  </div>
+
+                  {/* Summary Details */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">ร้านค้า:</span>
+                      <span className="font-black text-slate-900 truncate">{partitionModalStore.storeName}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">วันที่เปิด Partition:</span>
+                      <span className="font-black text-emerald-700 font-mono">{thaiPreview}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">ผู้บันทึก:</span>
+                      <span className="font-bold text-slate-800 truncate">{loggedInReporterName || reporterName || 'เจ้าหน้าที่ OP'}</span>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200">
+                      <div className="text-[10.5px] font-bold text-slate-600 mb-1.5">
+                        ปรับความก้าวหน้าทั้ง 5 หมวดงานเป็น 100%:
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {progressCategories.map(({ key, shortLabel }) => (
+                          <div
+                            key={key}
+                            className="bg-white border border-emerald-200 rounded-lg py-1 px-0.5 text-center font-mono"
+                          >
+                            <div className="text-[8.5px] text-slate-500 truncate font-sans font-bold">
+                              {shortLabel}
+                            </div>
+                            <div className="text-[9px] text-slate-400 line-through leading-tight">
+                              {prevProg[key] ?? 0}%
+                            </div>
+                            <div className="text-[10.5px] font-black text-emerald-700 leading-tight">
+                              100%
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setPartitionModalStep('date')}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 flex items-center space-x-1 transition cursor-pointer"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>แก้ไขวันที่</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmOpenPartition}
+                      className="px-4 py-2 rounded-xl text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm flex items-center space-x-1.5 transition cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>ยืนยันบันทึก &amp; ปรับเป็น 100%</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Add New Store Modal */}
       {isAddStoreModalOpen && (

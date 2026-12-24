@@ -1,21 +1,25 @@
 import React, { useState, useRef } from 'react';
 import { useApp } from '../context/AppContext';
-import { DrawingDocument, DocumentCategory, DocumentStatus } from '../types';
-import { 
-  X, 
-  UploadCloud, 
-  FileText, 
-  FileCheck2, 
-  Building2, 
-  Store, 
-  Calendar, 
-  AlertCircle, 
-  CheckCircle2, 
-  ShieldCheck, 
-  FileSpreadsheet, 
-  FileCode, 
+import { DocumentCategory, DocumentStatus } from '../types';
+import {
+  SUPPORTED_FILE_ACCEPT,
+  detectAppFileType,
+  formatFileSize,
+  getMimeTypeForFile,
+  isHeicFile,
+} from '../services/googleDriveService';
+import {
+  X,
+  UploadCloud,
+  FileText,
+  AlertCircle,
+  CheckCircle2,
+  FileSpreadsheet,
+  FileCode,
   FileQuestion,
-  Sparkles
+  Sparkles,
+  Loader2,
+  Cloud,
 } from 'lucide-react';
 
 interface DocumentUploadModalProps {
@@ -29,46 +33,54 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
   isOpen,
   onClose,
   initialStoreId,
-  initialBranchId
+  initialBranchId,
 }) => {
-  const { stores, branches, currentUser, addDocument } = useApp();
+  const { stores, branches, currentUser, addDocument, syncConfig, uploadFileToGoogleDrive } =
+    useApp();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedBranch, setSelectedBranch] = useState<string>(
-    initialBranchId || (currentUser?.role === 'branch_staff' && currentUser.branchId ? currentUser.branchId : (branches[0]?.id || 'CMA'))
+    initialBranchId ||
+      (currentUser?.role === 'branch_staff' && currentUser.branchId
+        ? currentUser.branchId
+        : branches[0]?.id || 'CMA')
   );
-  
+
   const [selectedStoreId, setSelectedStoreId] = useState<string>(initialStoreId || '');
   const [customStoreName, setCustomStoreName] = useState<string>('');
   const [unitNo, setUnitNo] = useState<string>('');
-  
+
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileName, setFileName] = useState<string>('');
-  const [fileType, setFileType] = useState<'pdf' | 'dwg' | 'doc' | 'sheet' | 'image' | 'other'>('pdf');
+  const [fileType, setFileType] = useState<'pdf' | 'dwg' | 'doc' | 'sheet' | 'image' | 'other'>(
+    'pdf'
+  );
+  const [mimeType, setMimeType] = useState<string>('application/pdf');
   const [fileSize, setFileSize] = useState<string>('');
   const [fileDataUrl, setFileDataUrl] = useState<string | undefined>(undefined);
-  
+
   const [category, setCategory] = useState<DocumentCategory>('shop_drawing');
   const [status, setStatus] = useState<DocumentStatus>('pending_review');
   const [revision, setRevision] = useState<string>('Rev.01');
-  
+
   const todayIso = new Date().toISOString().split('T')[0];
   const [uploadDate, setUploadDate] = useState<string>(todayIso);
   const [uploadedBy, setUploadedBy] = useState<string>(currentUser?.name || 'เจ้าหน้าที่ตรวจแบบ');
   const [notes, setNotes] = useState<string>('');
   const [inspectorComments, setInspectorComments] = useState<string>('');
-  
+
   const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
 
   if (!isOpen) return null;
 
-  // Filter stores based on selected branch
-  const availableStores = stores.filter(s => s.branchId === selectedBranch);
+  const availableStores = stores.filter((s) => s.branchId === selectedBranch);
 
   const handleStoreChange = (storeId: string) => {
     setSelectedStoreId(storeId);
     if (storeId) {
-      const found = stores.find(s => s.id === storeId);
+      const found = stores.find((s) => s.id === storeId);
       if (found) {
         setUnitNo(found.unitNo || '');
       }
@@ -77,38 +89,17 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
 
   const handleFileSelection = (file: File) => {
     setErrorMsg('');
+    setSelectedFile(file);
     setFileName(file.name);
+    setFileSize(formatFileSize(file.size));
 
-    // Format file size
-    const bytes = file.size;
-    let formattedSize = '0 KB';
-    if (bytes >= 1024 * 1024) {
-      formattedSize = `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    } else {
-      formattedSize = `${Math.round(bytes / 1024)} KB`;
-    }
-    setFileSize(formattedSize);
-
-    // Detect file type
-    const lowerName = file.name.toLowerCase();
-    let detectedType: 'pdf' | 'dwg' | 'doc' | 'sheet' | 'image' | 'other' = 'other';
-
-    if (lowerName.endsWith('.pdf')) {
-      detectedType = 'pdf';
-    } else if (lowerName.endsWith('.dwg') || lowerName.endsWith('.dxf')) {
-      detectedType = 'dwg';
-    } else if (lowerName.endsWith('.doc') || lowerName.endsWith('.docx')) {
-      detectedType = 'doc';
-    } else if (lowerName.endsWith('.xls') || lowerName.endsWith('.xlsx') || lowerName.endsWith('.csv')) {
-      detectedType = 'sheet';
-    } else if (lowerName.endsWith('.png') || lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg') || lowerName.endsWith('.webp')) {
-      detectedType = 'image';
-    }
+    const detectedType = detectAppFileType(file.name);
+    const detectedMime = getMimeTypeForFile(file.name, file.type);
     setFileType(detectedType);
+    setMimeType(detectedMime);
 
-    // Read File as Data URL (for preview & direct browser download)
-    // If under 25MB, read full Data URL
-    if (bytes <= 25 * 1024 * 1024) {
+    // Read small/medium non-HEIC files as Data URL for instant local preview
+    if (file.size <= 15 * 1024 * 1024 && !isHeicFile(file.name, detectedMime)) {
       const reader = new FileReader();
       reader.onload = (e) => {
         setFileDataUrl(e.target?.result as string);
@@ -127,20 +118,20 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
     if (!fileName) {
-      setErrorMsg('กรุณาเลือกไฟล์ PDF หรือเอกสารตรวจแบบที่ต้องการอัปโหลด');
+      setErrorMsg('กรุณาเลือกไฟล์ .pdf, .jpg, .png, .heic หรือเอกสารที่ต้องการอัปโหลด');
       return;
     }
 
     let finalStoreName = customStoreName.trim();
-    let finalStoreId = selectedStoreId;
+    const finalStoreId = selectedStoreId;
 
     if (selectedStoreId) {
-      const storeObj = stores.find(s => s.id === selectedStoreId);
+      const storeObj = stores.find((s) => s.id === selectedStoreId);
       if (storeObj) {
         finalStoreName = storeObj.storeName;
       }
@@ -151,11 +142,9 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       return;
     }
 
-    // Format date DD/MM/YYYY
     const parts = uploadDate.split('-');
     const formattedUploadAt = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : uploadDate;
 
-    // Category label map
     const categoryLabels: Record<DocumentCategory, string> = {
       shop_drawing: 'แบบ Shop Drawing (สถาปัตย์ & ดีไซน์)',
       mep_system: 'แบบงานระบบ MEP (ไฟฟ้า/แอร์/สุขาภิบาล)',
@@ -163,8 +152,38 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       handover_permit: 'ใบอนุญาตเข้าตกแต่ง / สัญญาตรวจรับ',
       fire_safety: 'แบบระบบป้องกันอัคคีภัย & ความปลอดภัย',
       as_built: 'แบบ As-Built สรุปจบงาน',
-      other: 'เอกสารตรวจแบบอื่นๆ'
+      other: 'เอกสารตรวจแบบอื่นๆ',
     };
+
+    let driveFileId: string | undefined;
+    let driveViewLink: string | undefined;
+    let driveDownloadLink: string | undefined;
+    let finalMimeType = mimeType;
+
+    // Upload real binary file to Google Drive when connected
+    if (selectedFile && syncConfig.isConnected) {
+      setIsUploading(true);
+      try {
+        const uploaded = await uploadFileToGoogleDrive(selectedFile, 'documents', {
+          description: `[${selectedBranch}] ${finalStoreName} (${revision}) - ${categoryLabels[category]}`,
+        });
+        if (uploaded) {
+          driveFileId = uploaded.id;
+          driveViewLink = uploaded.webViewLink;
+          driveDownloadLink = uploaded.webContentLink;
+          finalMimeType = uploaded.mimeType;
+        }
+      } catch (err: any) {
+        setIsUploading(false);
+        setErrorMsg(
+          err.message ||
+            'อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ Google แล้วลองใหม่'
+        );
+        return;
+      } finally {
+        setIsUploading(false);
+      }
+    }
 
     addDocument({
       storeId: finalStoreId || `custom-${Date.now()}`,
@@ -175,6 +194,10 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       fileType,
       fileSize: fileSize || '1.0 MB',
       fileDataUrl,
+      mimeType: finalMimeType,
+      driveFileId,
+      driveViewLink,
+      driveDownloadLink,
       category,
       categoryLabel: categoryLabels[category],
       status,
@@ -184,7 +207,8 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       notes: notes.trim(),
       inspectorComments: inspectorComments.trim() || undefined,
       approvalDate: status === 'approved' ? formattedUploadAt : undefined,
-      approvedBy: status === 'approved' ? (currentUser?.name || 'Central Fit-Out Team') : undefined,
+      approvedBy:
+        status === 'approved' ? currentUser?.name || 'Central Fit-Out Team' : undefined,
     });
 
     onClose();
@@ -193,7 +217,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
       <div className="bg-slate-900 border-2 border-amber-400/80 rounded-2xl shadow-2xl max-w-2xl w-full text-white overflow-hidden animate-fade-in my-8">
-        
         {/* Modal Header */}
         <div className="px-5 py-4 bg-gradient-to-r from-blue-950 via-slate-900 to-indigo-950 border-b border-amber-400/50 flex items-center justify-between">
           <div className="flex items-center space-x-3">
@@ -201,21 +224,24 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
               <UploadCloud className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-black text-white flex items-center space-x-2">
+              <h2 className="text-base sm:text-lg font-black text-white flex items-center flex-wrap gap-2">
                 <span>อัปโหลดไฟล์ตรวจแบบ & เอกสาร</span>
                 <span className="px-2 py-0.5 rounded-md bg-amber-400/20 text-amber-300 text-[10px] font-mono border border-amber-400/40">
-                  PDF / CAD / DOCS
+                  .PDF / .JPG / .PNG / .HEIC
                 </span>
               </h2>
               <p className="text-xs text-amber-200/80">
-                จัดเก็บไฟล์แบบแปลน รายงานผลตรวจแบบ และใบอนุญาตเข้าพื้นที่
+                {syncConfig.isConnected
+                  ? 'จัดเก็บไฟล์จริงบน Google Drive และบันทึกลิงก์ลง Google Sheets อัตโนมัติ'
+                  : 'เชื่อมต่อ Google Sheets เพื่อจัดเก็บไฟล์จริงบน Google Drive แบบออนไลน์'}
               </p>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            disabled={isUploading}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
@@ -223,7 +249,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
 
         {/* Modal Form */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
-          
           {errorMsg && (
             <div className="p-3 bg-rose-950/60 border border-rose-500/70 rounded-xl flex items-center space-x-2 text-rose-200 text-xs">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
@@ -231,29 +256,54 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
             </div>
           )}
 
+          {/* Storage Destination Indicator */}
+          <div
+            className={`px-3.5 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+              syncConfig.isConnected
+                ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-200'
+                : 'bg-slate-800/70 border-slate-700 text-slate-300'
+            }`}
+          >
+            <span className="flex items-center space-x-2">
+              <Cloud
+                className={`w-4 h-4 shrink-0 ${
+                  syncConfig.isConnected ? 'text-emerald-400' : 'text-slate-400'
+                }`}
+              />
+              <span>
+                {syncConfig.isConnected
+                  ? `เชื่อมต่อ Google Sheets & Google Drive แล้ว (${syncConfig.userEmail})`
+                  : 'ยังไม่ได้เชื่อมต่อ Google Sheets / Drive — ไฟล์จะถูกบันทึกไว้ในเครื่องชั่วคราว'}
+              </span>
+            </span>
+          </div>
+
           {/* Drag and Drop Zone */}
           <div>
             <label className="block text-xs font-bold text-slate-300 mb-1.5">
-              แนบไฟล์เอกสาร / แบบแปลน <span className="text-rose-400">*</span>
+              แนบไฟล์เอกสาร / รูปภาพหน้างาน <span className="text-rose-400">*</span>
             </label>
-            
+
             <div
-              onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => !isUploading && fileInputRef.current?.click()}
               className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all ${
-                isDragging 
-                  ? 'border-amber-400 bg-amber-400/10 scale-[0.99]' 
-                  : fileName 
-                    ? 'border-emerald-400/70 bg-emerald-950/20' 
-                    : 'border-slate-700 bg-slate-800/60 hover:bg-slate-800 hover:border-amber-400/60'
+                isDragging
+                  ? 'border-amber-400 bg-amber-400/10 scale-[0.99]'
+                  : fileName
+                  ? 'border-emerald-400/70 bg-emerald-950/20'
+                  : 'border-slate-700 bg-slate-800/60 hover:bg-slate-800 hover:border-amber-400/60'
               }`}
             >
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.dwg,.dxf,.doc,.docx,.xls,.xlsx,.csv,.png,.jpg,.jpeg,.webp"
+                accept={SUPPORTED_FILE_ACCEPT}
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files && e.target.files.length > 0) {
@@ -273,13 +323,22 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
                     {fileType === 'other' && <FileQuestion className="w-6 h-6 text-slate-400" />}
                   </div>
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-emerald-300 truncate max-w-sm">{fileName}</p>
+                    <p className="text-sm font-bold text-emerald-300 truncate max-w-sm">
+                      {fileName}
+                    </p>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      ขนาด: <span className="font-mono text-slate-200 font-bold">{fileSize}</span> • ชนิดไฟล์: <span className="uppercase text-amber-300 font-mono font-bold">{fileType}</span>
+                      ขนาด:{' '}
+                      <span className="font-mono text-slate-200 font-bold">{fileSize}</span> •
+                      ชนิด:{' '}
+                      <span className="text-amber-300 font-mono font-bold">{mimeType}</span>
                     </p>
                     <p className="text-[11px] text-emerald-400 font-medium mt-0.5 flex items-center space-x-1">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>พร้อมสำหรับอัปโหลดจัดเก็บในระบบ</span>
+                      <span>
+                        {syncConfig.isConnected
+                          ? 'พร้อมอัปโหลดไปยัง Google Drive และเชื่อมโยงกับ Google Sheets'
+                          : 'พร้อมบันทึกในเครื่อง'}
+                      </span>
                     </p>
                   </div>
                 </div>
@@ -289,10 +348,13 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
                     <UploadCloud className="w-6 h-6" />
                   </div>
                   <p className="text-sm font-bold text-slate-200">
-                    ลากไฟล์มาวางที่นี่ หรือ <span className="text-amber-400 underline underline-offset-2">คลิกเพื่อเลือกไฟล์</span>
+                    ลากไฟล์มาวางที่นี่ หรือ{' '}
+                    <span className="text-amber-400 underline underline-offset-2">
+                      คลิกเพื่อเลือกไฟล์
+                    </span>
                   </p>
                   <p className="text-xs text-slate-400">
-                    รองรับไฟล์ PDF, AutoCAD (.dwg), Word (.docx), Excel (.xlsx), รูปภาพ (.png, .jpg)
+                    รองรับไฟล์ .pdf, .jpg, .png, .heic รวมถึง AutoCAD (.dwg), Word (.docx), Excel (.xlsx)
                   </p>
                 </div>
               )}
@@ -301,8 +363,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
 
           {/* Grid Information Fields */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            
-            {/* Branch Selector */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
                 สาขา <span className="text-rose-400">*</span>
@@ -316,7 +376,7 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
                 disabled={currentUser?.role === 'branch_staff' && !!currentUser.branchId}
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:ring-1 focus:ring-amber-400"
               >
-                {branches.map(b => (
+                {branches.map((b) => (
                   <option key={b.id} value={b.id}>
                     [{b.code}] {b.nameTh}
                   </option>
@@ -324,7 +384,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
               </select>
             </div>
 
-            {/* Store Selector */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
                 เลือกร้านค้าในระบบ <span className="text-rose-400">*</span>
@@ -335,7 +394,7 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:ring-1 focus:ring-amber-400"
               >
                 <option value="">-- เลือกร้านค้า ({availableStores.length} ร้าน) --</option>
-                {availableStores.map(s => (
+                {availableStores.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.storeName} {s.unitNo ? `(ห้อง ${s.unitNo})` : ''}
                   </option>
@@ -343,7 +402,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
               </select>
             </div>
 
-            {/* Custom Store Name (If store not in dropdown) */}
             {!selectedStoreId && (
               <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-amber-300 mb-1">
@@ -359,7 +417,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
               </div>
             )}
 
-            {/* Unit No */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
                 เลขที่ห้อง / ยูนิต (Unit No.)
@@ -373,7 +430,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
               />
             </div>
 
-            {/* Document Category */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
                 หมวดหมู่เอกสาร <span className="text-rose-400">*</span>
@@ -393,7 +449,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
               </select>
             </div>
 
-            {/* Status */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
                 สถานะการตรวจแบบ <span className="text-rose-400">*</span>
@@ -403,14 +458,13 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
                 onChange={(e) => setStatus(e.target.value as DocumentStatus)}
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:ring-1 focus:ring-amber-400"
               >
-                <option value="pending_review">⏳ รอตรวจแบบ (Pending Review)</option>
-                <option value="approved">✅ อนุมัติผ่านแล้ว (Approved)</option>
-                <option value="rejected_revising">⚠️ ต้องแก้ไขแบบ (Reject / Revise)</option>
-                <option value="acknowledged">📋 รับทราบ / เก็บเป็นหลักฐาน (Acknowledged)</option>
+                <option value="pending_review">รอตรวจแบบ (Pending Review)</option>
+                <option value="approved">อนุมัติผ่านแล้ว (Approved)</option>
+                <option value="rejected_revising">ต้องแก้ไขแบบ (Reject / Revise)</option>
+                <option value="acknowledged">รับทราบ / เก็บเป็นหลักฐาน (Acknowledged)</option>
               </select>
             </div>
 
-            {/* Revision */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
                 เวอร์ชัน / ครั้งที่ยื่น (Revision)
@@ -424,7 +478,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
               />
             </div>
 
-            {/* Upload Date */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
                 วันที่ยื่น / ตรวจเอกสาร
@@ -437,7 +490,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
               />
             </div>
 
-            {/* Uploaded By */}
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
                 ผู้ยื่น / เจ้าหน้าที่ผู้ตรวจ
@@ -451,7 +503,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
             </div>
           </div>
 
-          {/* Description & Notes */}
           <div>
             <label className="block text-xs font-bold text-slate-300 mb-1">
               รายละเอียดแบบแปลน / ขอบเขตงาน
@@ -465,7 +516,6 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
             />
           </div>
 
-          {/* Inspector Comments */}
           <div>
             <label className="block text-xs font-bold text-amber-300 mb-1">
               ความเห็นผลการตรวจแบบ / ข้อกำหนดที่ต้องแก้ไข (Inspector Remarks)
@@ -484,20 +534,34 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 transition"
+              disabled={isUploading}
+              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 transition disabled:opacity-50"
             >
               ยกเลิก
             </button>
             <button
               type="submit"
-              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 text-slate-950 font-black text-xs shadow-lg transition flex items-center space-x-1.5"
+              disabled={isUploading}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 text-slate-950 font-black text-xs shadow-lg transition flex items-center space-x-1.5 disabled:opacity-60"
             >
-              <UploadCloud className="w-4 h-4" />
-              <span>บันทึกไฟล์เข้าสู่ระบบ</span>
+              {isUploading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>กำลังอัปโหลดไปยัง Google Drive...</span>
+                </>
+              ) : (
+                <>
+                  <UploadCloud className="w-4 h-4" />
+                  <span>
+                    {syncConfig.isConnected
+                      ? 'อัปโหลดเข้า Google Drive & Sheets'
+                      : 'บันทึกไฟล์เข้าสู่ระบบ'}
+                  </span>
+                </>
+              )}
             </button>
           </div>
         </form>
-
       </div>
     </div>
   );
