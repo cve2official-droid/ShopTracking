@@ -51,7 +51,18 @@ const MainAppContent: React.FC = () => {
       {/* Main Workspace Body */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
         {/* Render Active View Cleanly and Minimally */}
-        {currentUser.role !== 'admin' ? (
+        {isStoreModalOpen ? (
+          <StoreModal
+            variant="page"
+            isOpen={isStoreModalOpen}
+            onClose={() => {
+              setIsStoreModalOpen(false);
+              setEditingStore(null);
+            }}
+            branchId={modalBranchId}
+            initialStore={editingStore}
+          />
+        ) : currentUser.role !== 'admin' ? (
           activeView === 'branch' ? (
             <BranchView
               onOpenAddStore={(bId) => {
@@ -197,17 +208,6 @@ const MainAppContent: React.FC = () => {
           </p>
         </div>
       </footer>
-
-      {/* Store Add / Edit Modal */}
-      <StoreModal 
-        isOpen={isStoreModalOpen} 
-        onClose={() => {
-          setIsStoreModalOpen(false);
-          setEditingStore(null);
-        }}
-        branchId={modalBranchId}
-        initialStore={editingStore}
-      />
 
       {/* Google Sheets Sync Modal (Admin Only) */}
       {currentUser.role === 'admin' && (

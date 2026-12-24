@@ -15,6 +15,14 @@ export interface Milestone {
   completed: boolean;
 }
 
+export interface SitePhotoItem {
+  url: string;
+  driveFileId?: string;
+  driveViewLink?: string;
+  fileName?: string;
+  mimeType?: string;
+}
+
 export interface StoreFitting {
   id: string;
   branchId: string;
@@ -37,6 +45,7 @@ export interface StoreFitting {
   sitePhotoDriveViewLink?: string;
   sitePhotoFileName?: string;
   sitePhotoMimeType?: string;
+  sitePhotos?: SitePhotoItem[]; // รูปภาพหน้างานหลายรูป (เช่น สูงสุด 6 รูป)
   lastSubmittedAt?: string;// วันที่และเวลาที่ส่งงานล่าสุด
   isPartitionOpened?: boolean;    // สถานะเปิด Partition เรียบร้อยแล้ว
   partitionOpenedAt?: string;    // วันที่และเวลาเปิด Partition (เช่น "25/08/2026 14:30 น.")

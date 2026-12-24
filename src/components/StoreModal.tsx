@@ -1,61 +1,133 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../context/AppContext';
-import { StoreFitting, StoreStatus, WorkProgress } from '../types';
+import { StoreFitting, StoreStatus, WorkProgress, SitePhotoItem } from '../types';
 import { DatePickerInput } from './DatePickerInput';
 import { SitePhotoUploader } from './SitePhotoUploader';
 import { SubmissionSuccessModal, SubmissionData } from './SubmissionSuccessModal';
-import { X, Save, Store, Calendar, Phone, User, Tag, MapPin, AlertCircle, DoorOpen, Lock, Check } from 'lucide-react';
+import {
+  ArrowLeft,
+  Save,
+  Store,
+  User,
+  DoorOpen,
+  Lock,
+  SlidersHorizontal,
+  Phone,
+  Building2,
+  X,
+  Check,
+} from 'lucide-react';
 
 interface StoreModalProps {
   isOpen: boolean;
   onClose: () => void;
   branchId?: string;
   initialStore?: StoreFitting | null;
+  variant?: 'page' | 'modal';
 }
+
+const getInitialSitePhotos = (store?: StoreFitting | null): SitePhotoItem[] => {
+  if (!store) return [];
+  if (store.sitePhotos && store.sitePhotos.length > 0) {
+    return store.sitePhotos.slice(0, 6);
+  }
+  if (store.sitePhotoUrl) {
+    return [
+      {
+        url: store.sitePhotoUrl,
+        driveFileId: store.sitePhotoDriveFileId,
+        driveViewLink: store.sitePhotoDriveViewLink,
+        fileName: store.sitePhotoFileName,
+        mimeType: store.sitePhotoMimeType,
+      },
+    ];
+  }
+  return [];
+};
+
+const getInitialProgress = (store?: StoreFitting | null): Record<keyof WorkProgress, string | number> => ({
+  electrical: store?.progress.electrical ?? '',
+  hvac: store?.progress.hvac ?? '',
+  sanitary: store?.progress.sanitary ?? '',
+  overallSystems: store?.progress.overallSystems ?? '',
+  architectural: store?.progress.architectural ?? '',
+});
+
+const getTodayDateString = (): string => {
+  const now = new Date();
+  const day = String(now.getDate()).padStart(2, '0');
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const year = now.getFullYear();
+  return `${day}/${month}/${year}`;
+};
+
+const PROGRESS_FIELDS: Array<{ key: keyof WorkProgress; label: string }> = [
+  { key: 'electrical', label: 'ไฟฟ้า' },
+  { key: 'hvac', label: 'แอร์ (HVAC)' },
+  { key: 'sanitary', label: 'สุขาภิบาล' },
+  { key: 'overallSystems', label: 'งานระบบรวม' },
+  { key: 'architectural', label: 'งานอาคาร' },
+];
 
 export const StoreModal: React.FC<StoreModalProps> = ({
   isOpen,
   onClose,
   branchId = 'CMA',
   initialStore,
+  variant = 'page',
 }) => {
   const { addStore, updateStore, branches, currentUser } = useApp();
 
-  const [selectedBranch, setSelectedBranch] = useState(branchId);
-  const [storeName, setStoreName] = useState('');
-  const [unitNo, setUnitNo] = useState('');
-  const [zone, setZone] = useState('');
-  const [category, setCategory] = useState('');
-  const [grandOpeningDate, setGrandOpeningDate] = useState('01/08/2026');
-  const [status, setStatus] = useState<StoreStatus>('under_construction');
-  const [contractorName, setContractorName] = useState('');
-  const [contractorPhone, setContractorPhone] = useState('');
-  const [notes, setNotes] = useState('');
-  const [reporterName, setReporterName] = useState(currentUser?.name || 'สมชาย (เจ้าหน้าที่ OP)');
-  const [reporterNameError, setReporterNameError] = useState(false);
-  const [sitePhotoUrl, setSitePhotoUrl] = useState<string | undefined>(undefined);
-  const [sitePhotoDriveFileId, setSitePhotoDriveFileId] = useState<string | undefined>(undefined);
-  const [sitePhotoDriveViewLink, setSitePhotoDriveViewLink] = useState<string | undefined>(undefined);
-  const [sitePhotoFileName, setSitePhotoFileName] = useState<string | undefined>(undefined);
-  const [sitePhotoMimeType, setSitePhotoMimeType] = useState<string | undefined>(undefined);
-  const [isPartitionOpened, setIsPartitionOpened] = useState<boolean>(false);
-  const [partitionOpenedAt, setPartitionOpenedAt] = useState<string>('');
-  const [partitionOpenedBy, setPartitionOpenedBy] = useState<string>('');
+  const loggedInReporterName = currentUser?.name || currentUser?.username || '';
+  const isBranchLocked = currentUser?.role === 'branch_staff' && Boolean(currentUser.branchId);
+  const resolvedDefaultBranch =
+    initialStore?.branchId ||
+    (isBranchLocked && currentUser?.branchId ? currentUser.branchId : branchId);
 
-  // Popup confirmation state
+  // Initialize directly from props to avoid a redundant double-render when opening
+  const [selectedBranch, setSelectedBranch] = useState(resolvedDefaultBranch);
+  const [storeName, setStoreName] = useState(initialStore?.storeName || '');
+  const [unitNo, setUnitNo] = useState(initialStore?.unitNo || '');
+  const [zone, setZone] = useState(initialStore?.zone || '');
+  const [category, setCategory] = useState(initialStore?.category || '');
+  const [grandOpeningDate, setGrandOpeningDate] = useState(
+    () => initialStore?.grandOpeningDate || getTodayDateString()
+  );
+  const [status, setStatus] = useState<StoreStatus>(initialStore?.status || 'under_construction');
+  const [contractorName, setContractorName] = useState(initialStore?.contractorName || '');
+  const [contractorPhone, setContractorPhone] = useState(initialStore?.contractorPhone || '');
+  const [notes, setNotes] = useState(initialStore?.notes || '');
+  const [reporterName, setReporterName] = useState(loggedInReporterName);
+  const [reporterNameError, setReporterNameError] = useState(false);
+  const [sitePhotoUrl, setSitePhotoUrl] = useState<string | undefined>(initialStore?.sitePhotoUrl);
+  const [sitePhotoDriveFileId, setSitePhotoDriveFileId] = useState<string | undefined>(initialStore?.sitePhotoDriveFileId);
+  const [sitePhotoDriveViewLink, setSitePhotoDriveViewLink] = useState<string | undefined>(initialStore?.sitePhotoDriveViewLink);
+  const [sitePhotoFileName, setSitePhotoFileName] = useState<string | undefined>(initialStore?.sitePhotoFileName);
+  const [sitePhotoMimeType, setSitePhotoMimeType] = useState<string | undefined>(initialStore?.sitePhotoMimeType);
+  const [sitePhotos, setSitePhotos] = useState<SitePhotoItem[]>(() => getInitialSitePhotos(initialStore));
+  const [isPartitionOpened, setIsPartitionOpened] = useState<boolean>(!!initialStore?.isPartitionOpened);
+  const [partitionOpenedAt, setPartitionOpenedAt] = useState<string>(initialStore?.partitionOpenedAt || '');
+  const [partitionOpenedBy, setPartitionOpenedBy] = useState<string>(initialStore?.partitionOpenedBy || '');
+  const [progressInputs, setProgressInputs] = useState<Record<keyof WorkProgress, string | number>>(() =>
+    getInitialProgress(initialStore)
+  );
+
+  // Submission success modal state
   const [submissionModalData, setSubmissionModalData] = useState<SubmissionData | null>(null);
   const [isSubmissionModalOpen, setIsSubmissionModalOpen] = useState(false);
 
-  // Allow string/number progress inputs so new stores start blank instead of forced 0
-  const [progressInputs, setProgressInputs] = useState<Record<keyof WorkProgress, string | number>>({
-    electrical: '',
-    hvac: '',
-    sanitary: '',
-    overallSystems: '',
-    architectural: '',
-  });
+  const formKey = `${isOpen}-${initialStore?.id ?? 'new'}-${branchId}`;
+  const lastFormKeyRef = useRef<string>(formKey);
 
   useEffect(() => {
+    setReporterName(loggedInReporterName);
+  }, [loggedInReporterName]);
+
+  // Only reset fields when switching store / reopening (skip duplicate work on initial mount)
+  useEffect(() => {
+    if (lastFormKeyRef.current === formKey) return;
+    lastFormKeyRef.current = formKey;
+
     if (initialStore) {
       setSelectedBranch(initialStore.branchId);
       setStoreName(initialStore.storeName);
@@ -72,27 +144,19 @@ export const StoreModal: React.FC<StoreModalProps> = ({
       setSitePhotoDriveViewLink(initialStore.sitePhotoDriveViewLink);
       setSitePhotoFileName(initialStore.sitePhotoFileName);
       setSitePhotoMimeType(initialStore.sitePhotoMimeType);
+      setSitePhotos(getInitialSitePhotos(initialStore));
       setIsPartitionOpened(!!initialStore.isPartitionOpened);
       setPartitionOpenedAt(initialStore.partitionOpenedAt || '');
       setPartitionOpenedBy(initialStore.partitionOpenedBy || '');
-      if (initialStore.reporterName) {
-        setReporterName(initialStore.reporterName);
-      }
-      // Populate with latest stored data
-      setProgressInputs({
-        electrical: initialStore.progress.electrical ?? '',
-        hvac: initialStore.progress.hvac ?? '',
-        sanitary: initialStore.progress.sanitary ?? '',
-        overallSystems: initialStore.progress.overallSystems ?? '',
-        architectural: initialStore.progress.architectural ?? '',
-      });
+      setReporterName(loggedInReporterName);
+      setProgressInputs(getInitialProgress(initialStore));
     } else {
-      setSelectedBranch(branchId);
+      setSelectedBranch(isBranchLocked && currentUser?.branchId ? currentUser.branchId : branchId);
       setStoreName('');
       setUnitNo('');
       setZone('');
       setCategory('');
-      setGrandOpeningDate('01/08/2026');
+      setGrandOpeningDate(getTodayDateString());
       setStatus('under_construction');
       setContractorName('');
       setContractorPhone('');
@@ -102,21 +166,25 @@ export const StoreModal: React.FC<StoreModalProps> = ({
       setSitePhotoDriveViewLink(undefined);
       setSitePhotoFileName(undefined);
       setSitePhotoMimeType(undefined);
+      setSitePhotos([]);
       setIsPartitionOpened(false);
       setPartitionOpenedAt('');
       setPartitionOpenedBy('');
-      setReporterName(currentUser?.name || 'สมชาย (เจ้าหน้าที่ OP)');
-      // Blank for new stores
-      setProgressInputs({
-        electrical: '',
-        hvac: '',
-        sanitary: '',
-        overallSystems: '',
-        architectural: '',
-      });
+      setReporterName(loggedInReporterName);
+      setProgressInputs(getInitialProgress(null));
     }
     setReporterNameError(false);
-  }, [initialStore, branchId, isOpen, currentUser]);
+  }, [formKey, initialStore, branchId, loggedInReporterName, isBranchLocked, currentUser?.branchId]);
+
+  const branchOptions = useMemo(
+    () =>
+      branches.map((b) => (
+        <option key={b.id} value={b.id}>
+          {b.code} - {b.nameTh}
+        </option>
+      )),
+    [branches]
+  );
 
   const handleProgressInputChange = (field: keyof WorkProgress, rawValue: string) => {
     let parsed: string | number = rawValue;
@@ -128,9 +196,9 @@ export const StoreModal: React.FC<StoreModalProps> = ({
     setProgressInputs((prev) => {
       const next = { ...prev, [field]: parsed };
       if (field === 'electrical' || field === 'hvac' || field === 'sanitary') {
-        const eVal = typeof next.electrical === 'number' ? next.electrical : (parseInt(String(next.electrical)) || 0);
-        const hVal = typeof next.hvac === 'number' ? next.hvac : (parseInt(String(next.hvac)) || 0);
-        const sVal = typeof next.sanitary === 'number' ? next.sanitary : (parseInt(String(next.sanitary)) || 0);
+        const eVal = typeof next.electrical === 'number' ? next.electrical : parseInt(String(next.electrical), 10) || 0;
+        const hVal = typeof next.hvac === 'number' ? next.hvac : parseInt(String(next.hvac), 10) || 0;
+        const sVal = typeof next.sanitary === 'number' ? next.sanitary : parseInt(String(next.sanitary), 10) || 0;
 
         if (next.electrical === '' && next.hvac === '' && next.sanitary === '') {
           next.overallSystems = '';
@@ -142,85 +210,102 @@ export const StoreModal: React.FC<StoreModalProps> = ({
     });
   };
 
+  const applyAllProgress = (val: number | '') => {
+    setProgressInputs({
+      electrical: val,
+      hvac: val,
+      sanitary: val,
+      overallSystems: val,
+      architectural: val,
+    });
+  };
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!storeName.trim()) return;
 
-    if (!reporterName.trim()) {
+    const finalReporterName = (loggedInReporterName || reporterName).trim();
+    if (!finalReporterName) {
       setReporterNameError(true);
       return;
     }
 
     setReporterNameError(false);
 
-    const nowFormatted = new Date().toLocaleString('th-TH', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }) + ' น.';
+    const nowFormatted =
+      new Date().toLocaleString('th-TH', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }) + ' น.';
 
     const branchObj = branches.find((b) => b.id === selectedBranch);
 
     const finalProgress: WorkProgress = {
-      electrical: typeof progressInputs.electrical === 'number' ? progressInputs.electrical : (parseInt(String(progressInputs.electrical)) || 0),
-      hvac: typeof progressInputs.hvac === 'number' ? progressInputs.hvac : (parseInt(String(progressInputs.hvac)) || 0),
-      sanitary: typeof progressInputs.sanitary === 'number' ? progressInputs.sanitary : (parseInt(String(progressInputs.sanitary)) || 0),
-      overallSystems: typeof progressInputs.overallSystems === 'number' ? progressInputs.overallSystems : (parseInt(String(progressInputs.overallSystems)) || 0),
-      architectural: typeof progressInputs.architectural === 'number' ? progressInputs.architectural : (parseInt(String(progressInputs.architectural)) || 0),
+      electrical: typeof progressInputs.electrical === 'number' ? progressInputs.electrical : parseInt(String(progressInputs.electrical), 10) || 0,
+      hvac: typeof progressInputs.hvac === 'number' ? progressInputs.hvac : parseInt(String(progressInputs.hvac), 10) || 0,
+      sanitary: typeof progressInputs.sanitary === 'number' ? progressInputs.sanitary : parseInt(String(progressInputs.sanitary), 10) || 0,
+      overallSystems: typeof progressInputs.overallSystems === 'number' ? progressInputs.overallSystems : parseInt(String(progressInputs.overallSystems), 10) || 0,
+      architectural: typeof progressInputs.architectural === 'number' ? progressInputs.architectural : parseInt(String(progressInputs.architectural), 10) || 0,
     };
+
+    const trimmedPhotos = sitePhotos.slice(0, 6);
+    const primaryPhoto = trimmedPhotos[0];
 
     if (initialStore) {
       updateStore(initialStore.id, {
         branchId: selectedBranch,
-        storeName,
-        unitNo,
-        zone,
-        category,
+        storeName: storeName.trim(),
+        unitNo: unitNo.trim(),
+        zone: zone.trim(),
+        category: category.trim(),
         grandOpeningDate,
         status,
-        contractorName,
-        contractorPhone,
-        notes,
+        contractorName: contractorName.trim(),
+        contractorPhone: contractorPhone.trim(),
+        notes: notes.trim(),
         progress: finalProgress,
-        reporterName: reporterName.trim(),
-        sitePhotoUrl,
-        sitePhotoDriveFileId,
-        sitePhotoDriveViewLink,
-        sitePhotoFileName,
-        sitePhotoMimeType,
+        reporterName: finalReporterName,
+        sitePhotoUrl: primaryPhoto?.url || sitePhotoUrl,
+        sitePhotoDriveFileId: primaryPhoto?.driveFileId || sitePhotoDriveFileId,
+        sitePhotoDriveViewLink: primaryPhoto?.driveViewLink || sitePhotoDriveViewLink,
+        sitePhotoFileName: primaryPhoto?.fileName || sitePhotoFileName,
+        sitePhotoMimeType: primaryPhoto?.mimeType || sitePhotoMimeType,
+        sitePhotos: trimmedPhotos,
         lastSubmittedAt: nowFormatted,
         isPartitionOpened,
-        partitionOpenedAt: isPartitionOpened ? (partitionOpenedAt || nowFormatted) : undefined,
-        partitionOpenedBy: isPartitionOpened ? (partitionOpenedBy || reporterName.trim() || currentUser?.name) : undefined,
+        partitionOpenedAt: isPartitionOpened ? partitionOpenedAt || nowFormatted : undefined,
+        partitionOpenedBy: isPartitionOpened ? partitionOpenedBy || finalReporterName : undefined,
       });
     } else {
       addStore({
         branchId: selectedBranch,
-        storeName,
-        unitNo,
-        zone,
-        category,
+        storeName: storeName.trim(),
+        unitNo: unitNo.trim(),
+        zone: zone.trim(),
+        category: category.trim(),
         grandOpeningDate,
         status,
-        contractorName,
-        contractorPhone,
-        notes,
+        contractorName: contractorName.trim(),
+        contractorPhone: contractorPhone.trim(),
+        notes: notes.trim(),
         progress: finalProgress,
-        reporterName: reporterName.trim(),
-        sitePhotoUrl,
-        sitePhotoDriveFileId,
-        sitePhotoDriveViewLink,
-        sitePhotoFileName,
-        sitePhotoMimeType,
+        reporterName: finalReporterName,
+        sitePhotoUrl: primaryPhoto?.url || sitePhotoUrl,
+        sitePhotoDriveFileId: primaryPhoto?.driveFileId || sitePhotoDriveFileId,
+        sitePhotoDriveViewLink: primaryPhoto?.driveViewLink || sitePhotoDriveViewLink,
+        sitePhotoFileName: primaryPhoto?.fileName || sitePhotoFileName,
+        sitePhotoMimeType: primaryPhoto?.mimeType || sitePhotoMimeType,
+        sitePhotos: trimmedPhotos,
         lastSubmittedAt: nowFormatted,
         isPartitionOpened,
         partitionOpenedAt: isPartitionOpened ? nowFormatted : undefined,
-        partitionOpenedBy: isPartitionOpened ? (reporterName.trim() || currentUser?.name) : undefined,
+        partitionOpenedBy: isPartitionOpened ? finalReporterName : undefined,
         milestones: [
           { id: 'm1', title: 'ยื่นแบบแปลนระบบ', dueDate: '2026-07-01', completed: false },
           { id: 'm2', title: 'อนุมัติเข้าพื้นที่ตกแต่ง', dueDate: '2026-07-15', completed: false },
@@ -230,9 +315,9 @@ export const StoreModal: React.FC<StoreModalProps> = ({
 
     setSubmissionModalData({
       submittedAt: nowFormatted,
-      reporterName: reporterName.trim(),
-      storeName,
-      unitNo,
+      reporterName: finalReporterName,
+      storeName: storeName.trim(),
+      unitNo: unitNo.trim(),
       branchCode: selectedBranch,
       branchNameTh: branchObj?.nameTh,
       grandOpeningDate,
@@ -241,90 +326,133 @@ export const StoreModal: React.FC<StoreModalProps> = ({
       sanitaryProgress: finalProgress.sanitary,
       overallSystemsProgress: finalProgress.overallSystems,
       architecturalProgress: finalProgress.architectural,
-      sitePhotoUrl,
+      sitePhotoUrl: primaryPhoto?.url || sitePhotoUrl,
     });
     setIsSubmissionModalOpen(true);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm overflow-y-auto animate-fade-in">
-      <div className="bg-slate-900 border border-slate-800 text-slate-100 rounded-2xl shadow-2xl max-w-2xl w-full p-6 relative my-8">
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition"
-        >
-          <X className="w-5 h-5" />
-        </button>
+  const isPage = variant === 'page';
 
-        <div className="flex items-center space-x-3 mb-6">
-          <div className="w-10 h-10 bg-amber-500/20 border border-amber-500/40 rounded-xl flex items-center justify-center text-amber-400">
+  const inputClass =
+    'w-full h-10 bg-emerald-50/25 border border-emerald-200 rounded-xl px-3.5 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 focus:outline-none';
+  const labelClass = 'block text-xs font-semibold text-emerald-950 mb-1';
+
+  const formCard = (
+    <div
+      className={
+        isPage
+          ? 'max-w-4xl mx-auto w-full space-y-4 pb-10'
+          : 'bg-white border border-emerald-200 text-slate-900 rounded-2xl shadow-xl max-w-3xl w-full p-5 sm:p-6 relative my-6'
+      }
+    >
+      {/* Top Header — Minimal Green-White */}
+      <div
+        className={
+          isPage
+            ? 'bg-white border border-emerald-200 border-t-4 border-t-emerald-500 rounded-2xl px-4 py-4 sm:px-6 flex items-center justify-between gap-3'
+            : 'mb-4 pb-3 border-b border-emerald-100 flex items-center justify-between gap-3'
+        }
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          {isPage && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>ย้อนกลับ</span>
+            </button>
+          )}
+          <div className="w-10 h-10 bg-emerald-600 rounded-xl flex items-center justify-center text-white shrink-0">
             <Store className="w-5 h-5" />
           </div>
-          <div>
-            <h2 className="text-lg font-bold text-white">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-black text-emerald-950 truncate leading-tight">
               {initialStore ? `แก้ไขข้อมูลร้านค้า: ${initialStore.storeName}` : 'เพิ่มร้านค้าตกแต่งใหม่'}
             </h2>
-            <p className="text-xs text-slate-400">
-              แก้ไขชื่อร้านค้า, โซน/ชั้น, หมวดหมู่ธุรกิจ, เลขที่ Unit และติดตามความคืบหน้างานระบบ
+            <p className="text-xs text-slate-500 truncate mt-0.5">
+              กรอกข้อมูลร้านค้า กำหนดเปิด และความคืบหน้างานระบบ
             </p>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-          {/* Branch & Store Name */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {!isPage && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-emerald-700 p-1.5 rounded-lg hover:bg-emerald-50 cursor-pointer shrink-0"
+            aria-label="ปิดหน้าต่าง"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
+      </div>
+
+      {/* Main Minimal Form */}
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Section 1: ข้อมูลพื้นฐานร้านค้า */}
+        <section className="bg-white border border-emerald-100 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex items-center gap-2.5 pb-2.5 border-b border-emerald-100">
+            <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-black flex items-center justify-center shrink-0">
+              1
+            </span>
+            <Building2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <h3 className="text-sm font-black text-emerald-950">ข้อมูลพื้นฐานร้านค้า</h3>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block font-semibold text-slate-300 mb-1">เลือกสาขา</label>
+              <label className={labelClass}>สาขา</label>
               <select
                 value={selectedBranch}
+                disabled={isBranchLocked}
                 onChange={(e) => setSelectedBranch(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                className={`${inputClass} ${
+                  isBranchLocked ? 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed' : ''
+                }`}
               >
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.code} - {b.nameTh}
-                  </option>
-                ))}
+                {branchOptions}
               </select>
             </div>
 
             <div>
-              <label className="block font-semibold text-amber-300 mb-1">
-                ชื่อร้านค้า (Store Name) *
+              <label className={labelClass}>
+                ชื่อร้านค้า (Store Name) <span className="text-rose-500">*</span>
               </label>
               <input
                 type="text"
                 required
+                autoFocus={!initialStore}
                 value={storeName}
                 onChange={(e) => setStoreName(e.target.value)}
-                placeholder="เช่น Vivo, Starbucks, Gentle Monster, Jaymart"
-                className="w-full bg-slate-800 border border-amber-500/40 rounded-xl px-3 py-2 text-white placeholder-slate-500 focus:ring-2 focus:ring-amber-500 focus:outline-none font-bold"
+                placeholder="เช่น Vivo, Starbucks, Gentle Monster"
+                className={`${inputClass} font-semibold`}
               />
             </div>
           </div>
 
-          {/* Unit, Zone, Category */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div>
-              <label className="block font-semibold text-slate-300 mb-1">เลขที่ห้อง (Unit No.)</label>
+              <label className={labelClass}>เลขที่ห้อง (Unit No.)</label>
               <input
                 type="text"
                 value={unitNo}
                 onChange={(e) => setUnitNo(e.target.value)}
-                placeholder="เช่น 101-102, G05, F08, 301A"
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white placeholder-slate-500 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
+                placeholder="เช่น 101-102, G05"
+                className={`${inputClass} font-mono`}
               />
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-300 mb-1">ชั้น / โซน (Zone)</label>
+              <label className={labelClass}>ชั้น / โซน (Zone)</label>
               <input
                 type="text"
                 list="zone-suggestions"
                 value={zone}
                 onChange={(e) => setZone(e.target.value)}
-                placeholder="เช่น ชั้น G, ชั้น 1, ชั้น 2, Fashion Walk, Food Court"
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white placeholder-slate-500 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                placeholder="เช่น ชั้น G, ชั้น 1, ชั้น 2"
+                className={inputClass}
               />
               <datalist id="zone-suggestions">
                 <option value="ชั้น G" />
@@ -342,14 +470,14 @@ export const StoreModal: React.FC<StoreModalProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-300 mb-1">ประเภท / หมวดหมู่ร้านค้า (Category)</label>
+              <label className={labelClass}>ประเภท / หมวดหมู่ร้านค้า</label>
               <input
                 type="text"
                 list="category-suggestions"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                placeholder="เช่น อาหารและเครื่องดื่ม, แฟชั่น, IT, บิวตี้"
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white placeholder-slate-500 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                placeholder="เช่น อาหารและเครื่องดื่ม, แฟชั่น"
+                className={inputClass}
               />
               <datalist id="category-suggestions">
                 <option value="อาหารและเครื่องดื่ม (Food & Beverage)" />
@@ -367,22 +495,22 @@ export const StoreModal: React.FC<StoreModalProps> = ({
             </div>
           </div>
 
-          {/* Grand Opening Date & Status */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <DatePickerInput
-                label="วัน Grand Opening (เลือกปฏิทิน Pickup Calendar)"
+                label="วัน Grand Opening"
                 value={grandOpeningDate}
                 onChange={setGrandOpeningDate}
+                theme="emerald"
               />
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-300 mb-1">สถานะโครงการ</label>
+              <label className={labelClass}>สถานะโครงการ</label>
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as StoreStatus)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                className={inputClass}
               >
                 <option value="drawing_review">ตรวจแบบ (Drawing Review)</option>
                 <option value="under_construction">กำลังตกแต่ง (Under Construction)</option>
@@ -392,240 +520,253 @@ export const StoreModal: React.FC<StoreModalProps> = ({
               </select>
             </div>
           </div>
+        </section>
 
-          {/* Partition Opened Toggle Card */}
-          <div className={`p-3 rounded-xl border flex items-center justify-between transition ${
-            isPartitionOpened 
-              ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200' 
-              : 'bg-slate-800/80 border-slate-700 text-slate-300'
-          }`}>
-            <div className="flex items-center space-x-3">
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold ${
-                isPartitionOpened ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-400'
-              }`}>
-                {isPartitionOpened ? <DoorOpen className="w-5 h-5" /> : <Lock className="w-4 h-4" />}
-              </div>
-              <div>
-                <p className="text-xs font-bold text-white">สถานะเปิด Partition (หน้าร้าน)</p>
-                <p className="text-[11px] text-slate-400">
-                  {isPartitionOpened 
-                    ? `เปิด Partition เรียบร้อยแล้ว ${partitionOpenedAt ? `(${partitionOpenedAt})` : ''}` 
-                    : 'ยังปิดกั้นผนัง Partition ชั่วคราว'}
-                </p>
-              </div>
+        {/* Section 2: สถานะเปิด Partition */}
+        <section
+          className={`rounded-2xl border p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            isPartitionOpened
+              ? 'bg-emerald-50 border-emerald-300'
+              : 'bg-white border-emerald-100'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-black flex items-center justify-center shrink-0">
+              2
+            </span>
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                isPartitionOpened
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              }`}
+            >
+              {isPartitionOpened ? <DoorOpen className="w-4.5 h-4.5" /> : <Lock className="w-4 h-4" />}
             </div>
+            <div>
+              <p className="text-sm font-black text-emerald-950">สถานะเปิด Partition (หน้าร้าน)</p>
+              <p className="text-xs text-slate-500">
+                {isPartitionOpened
+                  ? `เปิด Partition เรียบร้อยแล้ว ${partitionOpenedAt ? `(${partitionOpenedAt})` : ''}`
+                  : 'ยังปิดกั้นผนัง Partition ชั่วคราว'}
+              </p>
+            </div>
+          </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                const next = !isPartitionOpened;
-                setIsPartitionOpened(next);
-                if (next) {
-                  const now = new Date().toLocaleString('th-TH', {
+          <button
+            type="button"
+            onClick={() => {
+              const next = !isPartitionOpened;
+              setIsPartitionOpened(next);
+              if (next) {
+                const now =
+                  new Date().toLocaleString('th-TH', {
                     year: 'numeric',
                     month: '2-digit',
                     day: '2-digit',
                     hour: '2-digit',
                     minute: '2-digit',
                   }) + ' น.';
-                  setPartitionOpenedAt(now);
-                  setPartitionOpenedBy(reporterName.trim() || currentUser?.name || 'เจ้าหน้าที่ OP');
-                }
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 ${
-                isPartitionOpened
-                  ? 'bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black'
-                  : 'bg-slate-700 hover:bg-emerald-600 hover:text-white text-slate-200'
-              }`}
-            >
-              <DoorOpen className="w-3.5 h-3.5" />
-              <span>{isPartitionOpened ? '✓ เปิดแล้ว' : 'ร้านค้าเปิด Partition เรียบร้อย'}</span>
-            </button>
-          </div>
+                setPartitionOpenedAt(now);
+                setPartitionOpenedBy(loggedInReporterName || reporterName.trim() || 'เจ้าหน้าที่ OP');
+              }
+            }}
+            className={`h-9 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 border ${
+              isPartitionOpened
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-300'
+            }`}
+          >
+            {isPartitionOpened ? <Check className="w-4 h-4" /> : <DoorOpen className="w-4 h-4" />}
+            <span>{isPartitionOpened ? 'เปิด Partition แล้ว' : 'ทำเครื่องหมายว่าเปิดแล้ว'}</span>
+          </button>
+        </section>
 
-          {/* Initial Progress Inputs */}
-          <div className="p-3 bg-slate-800/60 border border-slate-700/80 rounded-xl space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="font-bold text-blue-400">ความก้าวหน้างานแต่ละระบบ (% Work Progress)</p>
-              <span className="text-[10px] text-amber-400 font-medium">
-                * งานระบบรวมคำนวณเฉลี่ยอัตโนมัติ (ไฟฟ้า + แอร์ + สุขาภิบาล)
+        {/* Section 3: ความก้าวหน้างานระบบ (%) */}
+        <section className="bg-white border border-emerald-100 rounded-2xl p-4 sm:p-5 space-y-3.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-emerald-100">
+            <div className="flex items-center gap-2.5">
+              <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-black flex items-center justify-center shrink-0">
+                3
               </span>
+              <SlidersHorizontal className="w-4 h-4 text-emerald-600 shrink-0" />
+              <div>
+                <h3 className="text-sm font-black text-emerald-950 leading-tight">
+                  ความก้าวหน้างานแต่ละระบบ (%)
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  งานระบบรวมคำนวณเฉลี่ยอัตโนมัติจาก ไฟฟ้า + แอร์ + สุขาภิบาล
+                </p>
+              </div>
             </div>
-            <div className="grid grid-cols-5 gap-2">
-              <div>
-                <label className="text-[11px] text-emerald-400 font-semibold block">ไฟฟ้า</label>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={progressInputs.electrical}
-                  onChange={(e) => handleProgressInputChange('electrical', e.target.value)}
-                  placeholder="—"
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg p-1 text-center font-bold text-white placeholder-slate-500 focus:ring-1 focus:ring-emerald-400"
-                />
-              </div>
 
-              <div>
-                <label className="text-[11px] text-cyan-400 font-semibold block">แอร์</label>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={progressInputs.hvac}
-                  onChange={(e) => handleProgressInputChange('hvac', e.target.value)}
-                  placeholder="—"
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg p-1 text-center font-bold text-white placeholder-slate-500 focus:ring-1 focus:ring-cyan-400"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] text-blue-400 font-semibold block">สุขาภิบาล</label>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={progressInputs.sanitary}
-                  onChange={(e) => handleProgressInputChange('sanitary', e.target.value)}
-                  placeholder="—"
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg p-1 text-center font-bold text-white placeholder-slate-500 focus:ring-1 focus:ring-blue-400"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] text-amber-400 font-semibold block">งานระบบรวม</label>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={progressInputs.overallSystems}
-                  onChange={(e) => handleProgressInputChange('overallSystems', e.target.value)}
-                  placeholder="—"
-                  className="w-full bg-slate-900 border border-amber-500/50 rounded-lg p-1 text-center font-bold text-amber-300 placeholder-slate-500 focus:ring-1 focus:ring-amber-400"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] text-pink-400 font-semibold block">งานอาคาร</label>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={progressInputs.architectural}
-                  onChange={(e) => handleProgressInputChange('architectural', e.target.value)}
-                  placeholder="—"
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg p-1 text-center font-bold text-white placeholder-slate-500 focus:ring-1 focus:ring-pink-400"
-                />
-              </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => applyAllProgress(50)}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 cursor-pointer"
+              >
+                ตั้ง 50%
+              </button>
+              <button
+                type="button"
+                onClick={() => applyAllProgress(100)}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+              >
+                ตั้ง 100%
+              </button>
+              <button
+                type="button"
+                onClick={() => applyAllProgress('')}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer"
+              >
+                ล้างค่า
+              </button>
             </div>
           </div>
 
-          {/* Contractor & Notes */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            {PROGRESS_FIELDS.map(({ key, label }) => (
+              <div key={key}>
+                <label className="text-xs font-semibold text-emerald-950 block mb-1 truncate">
+                  {label}
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={progressInputs[key]}
+                    onChange={(e) => handleProgressInputChange(key, e.target.value)}
+                    placeholder="0"
+                    className="w-full h-11 bg-emerald-50/30 border border-emerald-200 rounded-xl py-2 pl-2.5 pr-7 text-center font-black font-mono text-base text-emerald-900 placeholder-emerald-300 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 focus:outline-none"
+                  />
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-600">
+                    %
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Section 4: ผู้ติดต่อ ผู้รายงาน รูปหน้างาน และหมายเหตุ */}
+        <section className="bg-white border border-emerald-100 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex items-center gap-2.5 pb-2.5 border-b border-emerald-100">
+            <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-black flex items-center justify-center shrink-0">
+              4
+            </span>
+            <Phone className="w-4 h-4 text-emerald-600 shrink-0" />
+            <h3 className="text-sm font-black text-emerald-950">ข้อมูลติดต่อ รูปถ่าย &amp; หมายเหตุ</h3>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block font-semibold text-slate-300 mb-1">ชื่อผู้รับเหมา/ผู้ติดต่อ</label>
+              <label className={labelClass}>ชื่อผู้รับเหมา / ผู้ติดต่อ</label>
               <input
                 type="text"
                 value={contractorName}
                 onChange={(e) => setContractorName(e.target.value)}
                 placeholder="เช่น บริษัท เอบีซี จำกัด"
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white placeholder-slate-500 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                className={inputClass}
               />
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-300 mb-1">เบอร์โทรติดต่อ</label>
+              <label className={labelClass}>เบอร์โทรติดต่อ</label>
               <input
                 type="text"
                 value={contractorPhone}
                 onChange={(e) => setContractorPhone(e.target.value)}
                 placeholder="เช่น 081-234-5678"
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white placeholder-slate-500 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                className={`${inputClass} font-mono`}
               />
             </div>
           </div>
 
-          {/* Reporter Name & Photo Attachment */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-800/80">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block font-semibold text-slate-300 mb-1 flex items-center justify-between">
+              <label className={`${labelClass} flex items-center justify-between`}>
                 <span>
-                  ชื่อเจ้าหน้าที่ผู้แจ้ง / รายงาน <span className="text-rose-500 font-extrabold">*</span>
+                  ผู้รายงาน <span className="text-rose-500">*</span>
                 </span>
-                {reporterNameError && (
-                  <span className="text-[10px] text-rose-400 font-bold">⚠️ จำเป็นต้องกรอก</span>
+                {reporterNameError ? (
+                  <span className="text-[10.5px] text-rose-600 font-bold">⚠️ ไม่พบชื่อผู้ใช้</span>
+                ) : (
+                  <span className="text-[10.5px] text-slate-400 font-normal">ตามบัญชีที่เข้าสู่ระบบ</span>
                 )}
               </label>
-              <input
-                type="text"
-                value={reporterName}
-                onChange={(e) => {
-                  setReporterName(e.target.value);
-                  if (e.target.value.trim()) setReporterNameError(false);
-                }}
-                placeholder="กรอกชื่อ-นามสกุล หรือชื่อเจ้าหน้าที่ OP..."
-                className={`w-full bg-slate-800 text-white rounded-xl px-3 py-2 text-xs focus:outline-none transition ${
-                  reporterNameError
-                    ? 'border-2 border-rose-500 bg-rose-950/30 text-rose-100 ring-2 ring-rose-500/50'
-                    : 'border border-slate-700 focus:ring-2 focus:ring-blue-500'
-                }`}
-              />
+              <div className="relative">
+                <input
+                  type="text"
+                  value={loggedInReporterName || reporterName}
+                  readOnly
+                  className={`w-full h-10 rounded-xl pl-3.5 pr-9 text-sm font-semibold cursor-not-allowed focus:outline-none ${
+                    reporterNameError
+                      ? 'border-2 border-rose-500 bg-rose-50 text-rose-900'
+                      : 'bg-slate-100 border border-slate-200 text-slate-700'
+                  }`}
+                />
+                <User className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
             </div>
 
             <div>
               <SitePhotoUploader
-                value={sitePhotoUrl}
-                onChange={setSitePhotoUrl}
-                driveViewLink={sitePhotoDriveViewLink}
-                fileName={sitePhotoFileName}
-                mimeType={sitePhotoMimeType}
-                storeNameHint={storeName}
-                onFileUploaded={(meta) => {
-                  if (meta) {
-                    setSitePhotoDriveFileId(meta.driveFileId);
-                    setSitePhotoDriveViewLink(meta.driveViewLink);
-                    setSitePhotoFileName(meta.fileName);
-                    setSitePhotoMimeType(meta.mimeType);
-                  } else {
-                    setSitePhotoDriveFileId(undefined);
-                    setSitePhotoDriveViewLink(undefined);
-                    setSitePhotoFileName(undefined);
-                    setSitePhotoMimeType(undefined);
-                  }
+                photos={sitePhotos}
+                maxPhotos={6}
+                theme="emerald"
+                onPhotosChange={(nextPhotos) => {
+                  const trimmed = nextPhotos.slice(0, 6);
+                  setSitePhotos(trimmed);
+                  const first = trimmed[0];
+                  setSitePhotoUrl(first?.url);
+                  setSitePhotoDriveFileId(first?.driveFileId);
+                  setSitePhotoDriveViewLink(first?.driveViewLink);
+                  setSitePhotoFileName(first?.fileName);
+                  setSitePhotoMimeType(first?.mimeType);
                 }}
-                label="แนบรูปถ่ายหน้างาน (.jpg, .png, .heic)"
+                storeNameHint={storeName}
+                label="แนบรูปถ่ายหน้างาน (ไม่เกิน 6 รูป)"
               />
             </div>
           </div>
 
           <div>
-            <label className="block font-semibold text-slate-300 mb-1">หมายเหตุเพิ่มเติม</label>
+            <label className={labelClass}>หมายเหตุเพิ่มเติม</label>
             <textarea
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="ระบุรายละเอียด เช่น กำลังติดตั้งฝ้าเพดาน หรือรออนุมัติแบบ..."
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 text-white placeholder-slate-500 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              className="w-full bg-emerald-50/25 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 focus:outline-none"
             />
           </div>
+        </section>
 
-          <div className="pt-3 border-t border-slate-800 flex justify-end space-x-2">
+        {/* Bottom Action Bar */}
+        <div className="bg-white border border-emerald-200 rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3">
+          <span className="text-xs text-slate-500 hidden sm:inline">
+            ตรวจสอบชื่อร้านค้าก่อนกดบันทึก • ช่องที่มีเครื่องหมาย <span className="text-rose-500 font-bold">*</span> จำเป็นต้องกรอก
+          </span>
+          <div className="flex items-center gap-2.5 ml-auto">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-medium transition"
+              className="h-10 px-4 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-sm font-bold cursor-pointer"
             >
               ยกเลิก
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold rounded-xl shadow-lg shadow-blue-500/20 transition flex items-center space-x-1.5"
+              className="h-10 px-6 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black rounded-xl flex items-center gap-2 cursor-pointer"
             >
               <Save className="w-4 h-4" />
-              <span>บันทึกข้อมูลและส่งรายงาน</span>
+              <span>{initialStore ? 'บันทึกการแก้ไข' : 'บันทึกเพิ่มร้านค้า'}</span>
             </button>
           </div>
-        </form>
-      </div>
+        </div>
+      </form>
 
       {/* Submission Confirmation Popup */}
       <SubmissionSuccessModal
@@ -636,6 +777,16 @@ export const StoreModal: React.FC<StoreModalProps> = ({
         }}
         data={submissionModalData}
       />
+    </div>
+  );
+
+  if (isPage) {
+    return <div>{formCard}</div>;
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 overflow-y-auto">
+      {formCard}
     </div>
   );
 };
