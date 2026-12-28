@@ -72,7 +72,13 @@ interface AppContextType {
   uploadFileToGoogleDrive: (
     file: File,
     targetFolder: 'documents' | 'photos',
-    meta?: { customFileName?: string; description?: string }
+    meta?: {
+      customFileName?: string;
+      description?: string;
+      branchId?: string;
+      monthFolder?: string;
+      uploadDate?: Date;
+    }
   ) => Promise<UploadedDriveFile | null>;
 
   // User Management (Admin only)
@@ -117,6 +123,45 @@ const LOCAL_STORAGE_KEY_USERS = 'store_fitting_app_users_v2';
 const LOCAL_STORAGE_KEY_DOCUMENTS = 'store_fitting_app_documents_v2';
 const LOCAL_STORAGE_KEY_CURRENT_USER = 'store_fitting_app_current_user_v1';
 const LOCAL_STORAGE_KEY_AUTOSYNC = 'cpn_google_autosync_v1';
+const LOCAL_STORAGE_KEY_DELETED_USERS = 'store_fitting_app_deleted_users_v1';
+
+interface DeletedUserEntry {
+  id: string;
+  username: string;
+}
+
+const loadDeletedUsers = (): DeletedUserEntry[] => {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY_DELETED_USERS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveDeletedUsers = (list: DeletedUserEntry[]) => {
+  try {
+    localStorage.setItem(LOCAL_STORAGE_KEY_DELETED_USERS, JSON.stringify(list));
+  } catch (e) {
+    console.warn('LocalStorage deleted users save warning:', e);
+  }
+};
+
+const filterOutDeletedUsers = (list: User[], protectedUserId?: string): User[] => {
+  const deleted = loadDeletedUsers();
+  if (deleted.length === 0) return list;
+  const deletedIds = new Set(deleted.map((d) => d.id).filter(Boolean));
+  const deletedUsernames = new Set(
+    deleted.map((d) => (d.username || '').trim().toLowerCase()).filter(Boolean)
+  );
+  return list.filter((u) => {
+    if (protectedUserId && u.id === protectedUserId) return true;
+    const uName = (u.username || '').trim().toLowerCase();
+    return !deletedIds.has(u.id) && !deletedUsernames.has(uName);
+  });
+};
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [branches, setBranches] = useState<Branch[]>(() => {
@@ -140,14 +185,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (saved) {
       try {
         const parsed: User[] = JSON.parse(saved);
-        return parsed.map((u) =>
+        const normalized = parsed.map((u) =>
           u.id === 'usr-admin' && (!u.password || u.password === 'fitout1234')
             ? { ...u, password: 'admin1234' }
             : u
         );
+        return filterOutDeletedUsers(normalized);
       } catch (e) { console.error(e); }
     }
-    return DEMO_USERS;
+    return filterOutDeletedUsers(DEMO_USERS);
   });
 
   const [documents, setDocuments] = useState<DrawingDocument[]>(() => {
@@ -197,6 +243,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isSyncingRef = useRef(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSyncedLoginKeyRef = useRef<string | null>(null);
 
   // Sync in-memory Firebase Auth state
   useEffect(() => {
@@ -316,11 +363,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (
       file: File,
       targetFolder: 'documents' | 'photos',
-      meta?: { customFileName?: string; description?: string }
+      meta?: {
+        customFileName?: string;
+        description?: string;
+        branchId?: string;
+        monthFolder?: string;
+        uploadDate?: Date;
+      }
     ): Promise<UploadedDriveFile | null> => {
       const token = getGoogleAccessToken();
       if (!token) {
-        return null;
+        const msg = 'ยังไม่ได้เข้าสู่ระบบ Google หรือเซสชันหมดอายุ กรุณากดเชื่อมต่อ Google ก่อนอัปโหลดรูปเข้า Google Drive';
+        setSyncConfig((prev) => ({
+          ...prev,
+          isConnected: false,
+          needsReauth: true,
+          errorMessage: msg,
+        }));
+        throw new Error(msg);
       }
 
       try {
@@ -328,6 +388,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           targetFolder,
           customFileName: meta?.customFileName,
           description: meta?.description,
+          branchId: meta?.branchId,
+          monthFolder: meta?.monthFolder,
+          uploadDate: meta?.uploadDate,
         });
         return uploaded;
       } catch (err) {
@@ -377,7 +440,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const remoteData = await readFullDatabaseFromSheets(token, spreadsheetId);
           if (remoteData.branches.length > 0) setBranches(remoteData.branches);
           if (remoteData.stores.length > 0) setStores(remoteData.stores);
-          if (remoteData.users.length > 0) setUsers(remoteData.users);
+          if (remoteData.users.length > 0) {
+            setUsers(filterOutDeletedUsers(remoteData.users, currentUser?.id));
+          }
           if (remoteData.documents.length > 0) {
             setDocuments((prevDocs) => {
               // Preserve temporary local fileDataUrl previews if IDs match
@@ -480,8 +545,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (remoteData.branches.length > 0) setBranches(remoteData.branches);
           if (remoteData.stores.length > 0) setStores(remoteData.stores);
           if (remoteData.users.length > 0) {
-            setUsers(remoteData.users);
-            pulledUsers = remoteData.users;
+            const visibleRemoteUsers = filterOutDeletedUsers(remoteData.users, currentUser?.id);
+            setUsers(visibleRemoteUsers);
+            pulledUsers = visibleRemoteUsers;
           }
           if (remoteData.documents.length > 0) setDocuments(remoteData.documents);
         } catch (pullErr) {
@@ -541,6 +607,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshLatestData = useCallback(async (): Promise<{ success: boolean; message: string }> => {
     return await syncWithGoogleSheets('pull');
   }, [syncWithGoogleSheets]);
+
+  // Automatically sync latest data from Google Sheets on every login / session restore
+  useEffect(() => {
+    if (!currentUser) {
+      lastSyncedLoginKeyRef.current = null;
+      return;
+    }
+    const token = getStoredAccessToken();
+    const spreadsheetId = syncConfig.spreadsheetId || getStoredSpreadsheetId();
+    if (!token || !spreadsheetId) return;
+
+    const loginSyncKey = `${currentUser.id}:${spreadsheetId}`;
+    if (lastSyncedLoginKeyRef.current === loginSyncKey) return;
+    lastSyncedLoginKeyRef.current = loginSyncKey;
+
+    void refreshLatestData();
+  }, [currentUser, syncConfig.isConnected, syncConfig.spreadsheetId, refreshLatestData]);
 
   const toggleAutoSync = () => {
     setSyncConfig((prev) => {
@@ -615,7 +698,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try { setDocuments(JSON.parse(e.newValue)); } catch (err) { console.error(err); }
       }
       if (e.key === LOCAL_STORAGE_KEY_USERS && e.newValue) {
-        try { setUsers(JSON.parse(e.newValue)); } catch (err) { console.error(err); }
+        try { setUsers(filterOutDeletedUsers(JSON.parse(e.newValue))); } catch (err) { console.error(err); }
       }
     };
 
@@ -642,9 +725,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
         }
         if (remoteData.users.length > 0) {
+          const visibleRemoteUsers = filterOutDeletedUsers(remoteData.users);
           setUsers((currentUsers) => {
-            const isDifferent = JSON.stringify(currentUsers) !== JSON.stringify(remoteData.users);
-            return isDifferent ? remoteData.users : currentUsers;
+            const isDifferent = JSON.stringify(currentUsers) !== JSON.stringify(visibleRemoteUsers);
+            return isDifferent ? visibleRemoteUsers : currentUsers;
           });
         }
         if (remoteData.branches.length > 0) {
@@ -716,8 +800,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         if (remoteData.stores.length > 0) setStores(remoteData.stores);
         if (remoteData.users.length > 0) {
-          setUsers(remoteData.users);
-          candidateUsers = remoteData.users;
+          const visibleRemoteUsers = filterOutDeletedUsers(remoteData.users);
+          setUsers(visibleRemoteUsers);
+          candidateUsers = visibleRemoteUsers;
         }
         if (remoteData.branches.length > 0) setBranches(remoteData.branches);
         if (remoteData.documents.length > 0) setDocuments(remoteData.documents);
@@ -743,10 +828,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (password !== undefined && password.trim() !== expectedPass) {
             return {
               success: false,
-              message:
-                remoteUser.role === 'admin'
-                  ? 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน Admin เริ่มต้นคือ admin1234)'
-                  : 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน User เริ่มต้นคือ 1234)',
+              message: 'รหัสผ่านไม่ถูกต้อง',
             };
           }
           setCurrentUser(remoteUser);
@@ -770,10 +852,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (password !== undefined && password.trim() !== requiredPassword) {
       return {
         success: false,
-        message:
-          found.role === 'admin'
-            ? 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน Admin เริ่มต้นคือ admin1234)'
-            : 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน User เริ่มต้นคือ 1234)',
+        message: 'รหัสผ่านไม่ถูกต้อง',
       };
     }
 
@@ -787,6 +866,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = () => {
+    lastSyncedLoginKeyRef.current = null;
     setCurrentUser(null);
     setActiveView('analytics');
   };
@@ -814,6 +894,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createdAt: new Date().toISOString().split('T')[0],
     };
 
+    // If this username was previously deleted, allow re-adding by clearing its tombstone
+    const remainingDeleted = loadDeletedUsers().filter(
+      (d) => (d.username || '').trim().toLowerCase() !== cleanUsername
+    );
+    saveDeletedUsers(remainingDeleted);
+
     setUsers((prev) => [newUser, ...prev]);
     return { success: true };
   };
@@ -827,7 +913,65 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteUser = (id: string) => {
     if (currentUser?.id === id) return;
-    setUsers((prev) => prev.filter((u) => u.id !== id));
+    const target = users.find((u) => u.id === id);
+    if (!target) return;
+
+    // Record permanent deletion tombstone so background pulls / reloads never restore this user
+    const targetUsername = (target.username || '').trim().toLowerCase();
+    const existingDeleted = loadDeletedUsers();
+    const alreadyRecorded = existingDeleted.some(
+      (d) => d.id === target.id || (targetUsername && (d.username || '').trim().toLowerCase() === targetUsername)
+    );
+    if (!alreadyRecorded) {
+      saveDeletedUsers([...existingDeleted, { id: target.id, username: targetUsername }]);
+    }
+
+    const nextUsers = users.filter((u) => u.id !== id);
+    setUsers(nextUsers);
+    try {
+      localStorage.setItem(LOCAL_STORAGE_KEY_USERS, JSON.stringify(nextUsers));
+    } catch (e) {
+      console.warn('LocalStorage users save warning:', e);
+    }
+
+    // Cancel any stale debounced sync and immediately remove the user from Google Sheets
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
+    const token = getStoredAccessToken();
+    const spreadsheetId = syncConfig.spreadsheetId || getStoredSpreadsheetId();
+    if (syncConfig.isConnected && token && spreadsheetId) {
+      isSyncingRef.current = true;
+      setSyncConfig((prev) => ({ ...prev, status: 'syncing', errorMessage: null }));
+      writeFullDatabaseToSheets(token, spreadsheetId, {
+        branches,
+        stores,
+        users: nextUsers,
+        documents,
+      })
+        .then(() => {
+          const now = new Date().toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
+          setSyncConfig((prev) => ({
+            ...prev,
+            lastSyncedAt: now,
+            status: 'connected',
+            errorMessage: null,
+            needsReauth: false,
+          }));
+        })
+        .catch((err) => {
+          handleAuthError(err);
+        })
+        .finally(() => {
+          isSyncingRef.current = false;
+        });
+    }
   };
 
   // Helper Functions
@@ -1044,6 +1188,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.removeItem(LOCAL_STORAGE_KEY_STORES);
     localStorage.removeItem(LOCAL_STORAGE_KEY_USERS);
     localStorage.removeItem(LOCAL_STORAGE_KEY_DOCUMENTS);
+    localStorage.removeItem(LOCAL_STORAGE_KEY_DELETED_USERS);
   };
 
   return (

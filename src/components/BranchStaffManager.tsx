@@ -31,7 +31,6 @@ import {
   ExternalLink,
   ChevronRight,
   Sparkles,
-  PhoneCall,
   Camera,
   Upload,
   Image as ImageIcon,
@@ -108,6 +107,16 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
+  const [pendingDeleteUser, setPendingDeleteUser] = useState<User | null>(null);
+
+  const handleConfirmDeleteUser = () => {
+    if (!pendingDeleteUser) return;
+    const deletedName = pendingDeleteUser.name;
+    deleteUser(pendingDeleteUser.id);
+    setPendingDeleteUser(null);
+    setFormSuccess(`ลบเจ้าหน้าที่ "${deletedName}" ออกจากระบบเรียบร้อยแล้ว`);
+    setTimeout(() => setFormSuccess(null), 3500);
+  };
 
   // Image Upload & Optimization Helper (Compresses to max 320x320 JPEG to keep data fast & light)
   const processImageFile = (file: File, callback: (dataUrl: string) => void) => {
@@ -756,7 +765,7 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
               return (
                 <div
                   key={staff.id}
-                  className="bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 hover:border-amber-400/60 rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col justify-between space-y-4 transition-all group"
+                  className="bg-white hover:bg-amber-50/35 border border-amber-300/80 hover:border-amber-500 rounded-2xl p-4 sm:p-5 shadow-xs hover:shadow-md flex flex-col justify-between space-y-4 transition-all group text-slate-900"
                 >
                   {/* Card Top: Avatar, Name, Branch Tag */}
                   <div>
@@ -767,17 +776,17 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
                             <img
                               src={staff.avatar}
                               alt={staff.name}
-                              className="w-13 h-13 rounded-2xl object-cover border-2 border-slate-700 shadow-sm transition group-hover/avatar:border-amber-400"
+                              className="w-13 h-13 rounded-2xl object-cover border-2 border-amber-300 shadow-sm transition group-hover/avatar:border-amber-500"
                             />
                           ) : (
-                            <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-slate-700 to-slate-800 border-2 border-slate-600 flex items-center justify-center font-black text-amber-400 text-lg shadow-sm transition group-hover/avatar:border-amber-400">
+                            <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-amber-50 to-amber-100 border-2 border-amber-300 flex items-center justify-center font-black text-amber-700 text-lg shadow-sm transition group-hover/avatar:border-amber-500">
                               {staff.name.slice(0, 1)}
                             </div>
                           )}
 
                           {/* Quick Upload Hover Overlay */}
                           <label
-                            className="absolute inset-0 bg-black/60 rounded-2xl opacity-0 group-hover/avatar:opacity-100 flex flex-col items-center justify-center cursor-pointer transition-all duration-200 text-amber-300 text-[9px] font-bold"
+                            className="absolute inset-0 bg-slate-900/60 rounded-2xl opacity-0 group-hover/avatar:opacity-100 flex flex-col items-center justify-center cursor-pointer transition-all duration-200 text-amber-300 text-[9px] font-bold"
                             title="คลิกเพื่ออัปโหลด/เปลี่ยนรูปโปรไฟล์"
                           >
                             <Camera className="w-4 h-4 mb-0.5 text-amber-400" />
@@ -798,7 +807,7 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
 
                           {/* Mobile/Quick Camera Action Badge */}
                           <label
-                            className="absolute -bottom-1 -left-1 w-5 h-5 rounded-full bg-slate-900 border border-amber-400/80 text-amber-400 flex items-center justify-center cursor-pointer hover:bg-amber-400 hover:text-slate-950 transition shadow-sm z-10"
+                            className="absolute -bottom-1 -left-1 w-5 h-5 rounded-full bg-white border border-amber-400 text-amber-700 flex items-center justify-center cursor-pointer hover:bg-amber-400 hover:text-slate-950 transition shadow-sm z-10"
                             title="อัปโหลดรูปโปรไฟล์"
                           >
                             <Camera className="w-2.5 h-2.5" />
@@ -817,7 +826,7 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
                           </label>
 
                           <span
-                            className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-slate-900 z-10 ${
+                            className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-white z-10 ${
                               staff.status === 'on_leave'
                                 ? 'bg-amber-500'
                                 : staff.status === 'inactive'
@@ -836,14 +845,14 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
 
                         <div>
                           <div className="flex items-center space-x-1.5">
-                            <h3 className="font-bold text-sm text-white group-hover:text-amber-300 transition">
+                            <h3 className="font-black text-sm text-slate-900 group-hover:text-amber-800 transition">
                               {staff.name}
                             </h3>
                           </div>
-                          <p className="text-xs text-slate-300 font-medium">
+                          <p className="text-xs text-slate-600 font-medium">
                             {staff.position || 'เจ้าหน้าที่ประจำสาขา'}
                           </p>
-                          <p className="text-[11px] text-slate-400 font-mono">
+                          <p className="text-[11px] text-slate-500 font-mono">
                             {staff.employeeId || staff.username}
                           </p>
                         </div>
@@ -856,7 +865,7 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
                             {branchObj.code}
                           </span>
                         ) : (
-                          <span className="px-2 py-1 rounded-xl text-[10px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                          <span className="px-2 py-1 rounded-xl text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-300">
                             HQ Admin
                           </span>
                         )}
@@ -870,30 +879,28 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
                         <span>{badge.label}</span>
                       </span>
                       {staff.department && (
-                        <span className="px-2 py-0.5 rounded-lg text-[10px] font-medium bg-slate-700/60 text-slate-300 border border-slate-600/60">
+                        <span className="px-2 py-0.5 rounded-lg text-[10px] font-medium bg-amber-50/70 text-amber-900 border border-amber-200">
                           {staff.department}
                         </span>
                       )}
                     </div>
 
                     {/* Contact Info Items */}
-                    <div className="mt-3.5 space-y-1.5 text-xs bg-slate-900/60 p-3 rounded-xl border border-slate-800">
+                    <div className="mt-3.5 space-y-1.5 text-xs bg-amber-50/45 p-3 rounded-xl border border-amber-200/80">
                       {staff.phone ? (
-                        <div className="flex items-center justify-between text-slate-300">
-                          <span className="flex items-center space-x-1.5 text-slate-400">
-                            <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                        <div className="flex items-center justify-between text-slate-700">
+                          <span className="flex items-center space-x-1.5 text-slate-500">
+                            <Phone className="w-3.5 h-3.5 text-amber-600" />
                             <span>โทร:</span>
                           </span>
                           <div className="flex items-center space-x-1.5">
-                            <a
-                              href={`tel:${staff.phone.replace(/[^0-9]/g, '')}`}
-                              className="font-mono font-bold text-emerald-400 hover:underline"
-                            >
+                            <span className="font-mono font-bold text-slate-900">
                               {staff.phone}
-                            </a>
+                            </span>
                             <button
+                              type="button"
                               onClick={() => handleCopy(staff.phone || '', 'เบอร์โทร')}
-                              className="p-1 hover:text-white text-slate-400 transition"
+                              className="p-1 hover:text-amber-800 text-amber-600 transition cursor-pointer"
                               title="คัดลอกเบอร์โทร"
                             >
                               <Sparkles className="w-3 h-3" />
@@ -901,18 +908,18 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <div className="text-[11px] text-slate-500 italic">ไม่ได้ระบุเบอร์โทรศัพท์</div>
+                        <div className="text-[11px] text-slate-400 italic">ไม่ได้ระบุเบอร์โทรศัพท์</div>
                       )}
 
                       {staff.email ? (
-                        <div className="flex items-center justify-between text-slate-300">
-                          <span className="flex items-center space-x-1.5 text-slate-400">
-                            <Mail className="w-3.5 h-3.5 text-sky-400" />
+                        <div className="flex items-center justify-between text-slate-700">
+                          <span className="flex items-center space-x-1.5 text-slate-500">
+                            <Mail className="w-3.5 h-3.5 text-amber-600" />
                             <span>อีเมล:</span>
                           </span>
                           <a
                             href={`mailto:${staff.email}`}
-                            className="text-sky-300 hover:underline truncate max-w-[180px]"
+                            className="text-sky-700 hover:underline truncate max-w-[180px]"
                             title={staff.email}
                           >
                             {staff.email}
@@ -921,18 +928,18 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
                       ) : null}
 
                       {staff.lineId ? (
-                        <div className="flex items-center justify-between text-slate-300">
-                          <span className="flex items-center space-x-1.5 text-slate-400">
-                            <MessageSquare className="w-3.5 h-3.5 text-green-400" />
+                        <div className="flex items-center justify-between text-slate-700">
+                          <span className="flex items-center space-x-1.5 text-slate-500">
+                            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
                             <span>Line:</span>
                           </span>
-                          <span className="font-mono font-bold text-green-400">{staff.lineId}</span>
+                          <span className="font-mono font-bold text-emerald-700">{staff.lineId}</span>
                         </div>
                       ) : null}
 
-                      <div className="pt-1.5 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
+                      <div className="pt-1.5 border-t border-amber-200/70 flex items-center justify-between text-[11px] text-slate-600">
                         <span>รับผิดชอบสาขา:</span>
-                        <span className="font-bold text-amber-300">
+                        <span className="font-bold text-amber-800">
                           {branchObj?.nameTh || 'ทุกสาขาส่วนกลาง'} ({assignedStores.length} ร้าน)
                         </span>
                       </div>
@@ -940,28 +947,18 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
                   </div>
 
                   {/* Card Bottom: Action Buttons */}
-                  <div className="pt-2 border-t border-slate-700/60 flex items-center justify-between">
+                  <div className="pt-2 border-t border-amber-200/80 flex items-center justify-between">
                     <div className="flex items-center space-x-1">
                       <span className="text-[10px] text-slate-500 font-mono">
-                        User: <strong className="text-slate-300">{staff.username}</strong>
+                        User: <strong className="text-slate-900">{staff.username}</strong>
                       </span>
                     </div>
 
                     <div className="flex items-center space-x-1.5">
-                      {staff.phone && (
-                        <a
-                          href={`tel:${staff.phone.replace(/[^0-9]/g, '')}`}
-                          className="px-2.5 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-lg text-xs font-semibold flex items-center space-x-1 transition"
-                          title="โทรติดต่อด่วน"
-                        >
-                          <PhoneCall className="w-3 h-3" />
-                          <span>โทร</span>
-                        </a>
-                      )}
-
                       <button
+                        type="button"
                         onClick={() => handleOpenEditForm(staff)}
-                        className="p-1.5 bg-slate-700/80 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg border border-slate-600 transition"
+                        className="p-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg border border-amber-300 transition cursor-pointer"
                         title="แก้ไขข้อมูลเจ้าหน้าที่"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
@@ -969,14 +966,9 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
 
                       {staff.id !== currentUser?.id && (
                         <button
-                          onClick={() => {
-                            if (confirm(`คุณต้องการลบเจ้าหน้าที่ "${staff.name}" ออกจากระบบหรือไม่?`)) {
-                              deleteUser(staff.id);
-                              setFormSuccess(`ลบเจ้าหน้าที่ ${staff.name} เรียบร้อยแล้ว`);
-                              setTimeout(() => setFormSuccess(null), 3000);
-                            }
-                          }}
-                          className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg border border-rose-500/30 transition"
+                          type="button"
+                          onClick={() => setPendingDeleteUser(staff)}
+                          className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg border border-rose-200 transition cursor-pointer"
                           title="ลบเจ้าหน้าที่"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1119,12 +1111,9 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
                         </button>
                         {staff.id !== currentUser?.id && (
                           <button
-                            onClick={() => {
-                              if (confirm(`คุณต้องการลบเจ้าหน้าที่ "${staff.name}" หรือไม่?`)) {
-                                deleteUser(staff.id);
-                              }
-                            }}
-                            className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition"
+                            type="button"
+                            onClick={() => setPendingDeleteUser(staff)}
+                            className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition cursor-pointer"
                             title="ลบ"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1463,6 +1452,43 @@ export const BranchStaffManager: React.FC<BranchStaffManagerProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Delete Confirmation Modal (replaces native confirm() blocked in iframe) */}
+      {pendingDeleteUser && (
+        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div className="bg-white border-2 border-amber-300 rounded-2xl max-w-sm w-full p-5 shadow-2xl text-slate-900 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-black text-slate-900">ยืนยันการลบผู้ใช้งาน</h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  คุณต้องการลบเจ้าหน้าที่ <strong className="text-slate-900">“{pendingDeleteUser.name}”</strong> ({pendingDeleteUser.username}) ออกจากระบบหรือไม่?
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-amber-100">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteUser(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteUser}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>ยืนยันลบผู้ใช้</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

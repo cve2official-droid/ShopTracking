@@ -16,7 +16,6 @@ import {
   ChevronDown,
   SlidersHorizontal,
   Wifi,
-  WifiOff,
   UserPlus,
   Users,
   Database,
@@ -36,7 +35,8 @@ import {
   Upload,
   RefreshCw,
   Cloud,
-  DoorOpen
+  DoorOpen,
+  AlertCircle
 } from 'lucide-react';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncModal';
 
@@ -278,8 +278,79 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
     ? stores.filter(s => s.branchId === currentUser.branchId).length
     : stores.length;
 
+  const isSheetSyncing = syncConfig.status === 'syncing' || isRefreshingDb;
+  const isSheetConnected = Boolean(
+    syncConfig.isConnected && !syncConfig.needsReauth && syncConfig.status !== 'error'
+  );
+  const isSheetNeedsReauth = Boolean(!isSheetSyncing && !isSheetConnected && syncConfig.needsReauth);
+  const isSheetError = Boolean(!isSheetSyncing && !isSheetConnected && !isSheetNeedsReauth && syncConfig.status === 'error');
+
+  const sheetStatus = isSheetSyncing
+    ? {
+        key: 'syncing' as const,
+        labelFull: 'Google Sheet กำลังบันทึก...',
+        labelShort: 'กำลังบันทึก...',
+        badgeText: 'กำลังบันทึกข้อมูล',
+        pillClass: 'bg-amber-50 hover:bg-amber-100/80 border-amber-300 text-amber-800',
+        dotClass: 'bg-amber-500',
+        ping: true,
+        iconColor: 'text-amber-600',
+        description: 'กำลังรับ-ส่งข้อมูลล่าสุดกับฐานข้อมูล Google Sheet กรุณารอสักครู่'
+      }
+    : isSheetConnected
+    ? {
+        key: 'connected' as const,
+        labelFull: 'Google Sheet เชื่อมต่อแล้ว',
+        labelShort: 'Sheet เชื่อมต่อ',
+        badgeText: syncConfig.autoSync ? 'เชื่อมต่อแล้ว (บันทึกอัตโนมัติ)' : 'เชื่อมต่อแล้ว (บันทึกด้วยตนเอง)',
+        pillClass: 'bg-emerald-50 hover:bg-emerald-100/80 border-emerald-300 text-emerald-800',
+        dotClass: 'bg-emerald-500',
+        ping: true,
+        iconColor: 'text-emerald-600',
+        description: syncConfig.autoSync
+          ? 'ข้อมูลที่คุณแก้ไขและบันทึกจะถูกส่งจัดเก็บใน Google Sheet อัตโนมัติ'
+          : 'เชื่อมต่อ Google Sheet อยู่ แต่โหมดบันทึกอัตโนมัติถูกปิดไว้ ต้องกดซิงค์ด้วยตนเอง'
+      }
+    : isSheetNeedsReauth
+    ? {
+        key: 'needsReauth' as const,
+        labelFull: 'Google Sheet รอเชื่อมต่อใหม่',
+        labelShort: 'รอเชื่อมใหม่',
+        badgeText: 'รอเชื่อมต่อใหม่',
+        pillClass: 'bg-amber-50 hover:bg-amber-100/80 border-amber-300 text-amber-800',
+        dotClass: 'bg-amber-500',
+        ping: false,
+        iconColor: 'text-amber-600',
+        description: 'เซสชัน Google Sheet หมดอายุ กรุณาแจ้งผู้ดูแลระบบ (Admin) เพื่อเชื่อมต่อใหม่ — ขณะนี้ข้อมูลถูกเก็บชั่วคราวในเครื่องนี้เท่านั้น'
+      }
+    : isSheetError
+    ? {
+        key: 'error' as const,
+        labelFull: 'Google Sheet บันทึกไม่สำเร็จ',
+        labelShort: 'ซิงค์ไม่สำเร็จ',
+        badgeText: 'บันทึกไม่สำเร็จ',
+        pillClass: 'bg-rose-50 hover:bg-rose-100/80 border-rose-300 text-rose-800',
+        dotClass: 'bg-rose-500',
+        ping: false,
+        iconColor: 'text-rose-600',
+        description:
+          syncConfig.errorMessage ||
+          'ไม่สามารถบันทึกข้อมูลขึ้น Google Sheet ได้ในขณะนี้ ข้อมูลจะถูกเก็บชั่วคราวในเครื่องนี้'
+      }
+    : {
+        key: 'disconnected' as const,
+        labelFull: 'Google Sheet ยังไม่เชื่อมต่อ',
+        labelShort: 'ยังไม่เชื่อม',
+        badgeText: 'ยังไม่เชื่อมต่อ',
+        pillClass: 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-700',
+        dotClass: 'bg-rose-500',
+        ping: false,
+        iconColor: 'text-slate-500',
+        description: 'ยังไม่ได้เชื่อมต่อฐานข้อมูล Google Sheet — ข้อมูลที่บันทึกจะถูกเก็บชั่วคราวในเครื่องนี้เท่านั้น'
+      };
+
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md text-slate-900 shadow-xs border-b border-slate-200">
+    <header className="sticky top-0 z-40 bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white shadow-md border-b border-blue-900/80">
       <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-1.5">
         <div className="flex items-center justify-between min-h-[4.5rem] gap-2 sm:gap-4">
           
@@ -288,18 +359,18 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
             onClick={() => setActiveView(isAdmin ? 'analytics' : 'progress_input')}
             className="flex items-center space-x-2.5 sm:space-x-3 cursor-pointer select-none shrink-0"
           >
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 border-white bg-blue-950 flex items-center justify-center shadow-md shadow-slate-300/60 shrink-0 ring-2 ring-amber-400/60 transition-transform hover:scale-105">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 border-amber-300/80 bg-blue-950 flex items-center justify-center shadow-md shadow-slate-950/50 shrink-0 ring-2 ring-amber-400/40 transition-transform hover:scale-105">
               <span className="font-black text-xs sm:text-sm text-amber-400 tracking-wider font-mono select-none drop-shadow-sm">
                 CPN
               </span>
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h1 className="font-bold text-sm sm:text-base text-slate-900 tracking-tight leading-tight whitespace-nowrap">
+                <h1 className="font-bold text-sm sm:text-base text-white tracking-tight leading-tight whitespace-nowrap">
                   Shop Progress Tracking
                 </h1>
               </div>
-              <p className="text-[10px] text-slate-500 font-medium tracking-wide whitespace-nowrap hidden sm:block">
+              <p className="text-[10px] text-slate-300 font-medium tracking-wide whitespace-nowrap hidden sm:block">
                 Design & Fit-Out Compliance Centralized R3
               </p>
             </div>
@@ -307,7 +378,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
 
           {/* Navigation Tabs - Modern Floating Capsule Bar */}
           <div className="hidden lg:flex flex-1 justify-center px-2 min-w-0">
-            <nav className="flex items-center space-x-1 sm:space-x-1.5 bg-slate-50 p-1.5 rounded-full border border-slate-200 shadow-xs max-w-full">
+            <nav className="flex items-center space-x-1 sm:space-x-1.5 bg-slate-900/60 p-1.5 rounded-full border border-white/15 shadow-inner max-w-full">
               {/* Overview (Admin Only) */}
               {isAdmin && (
                 <button
@@ -316,7 +387,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                   className={`relative flex flex-col items-center justify-center px-3.5 py-1.5 rounded-full transition-all duration-200 cursor-pointer active:scale-95 min-w-[58px] ${
                     activeView === 'analytics' || activeView === 'all_in_one'
                       ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 shadow-sm font-black ring-1 ring-amber-300/70'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                      : 'text-slate-200 hover:text-white hover:bg-white/10'
                   }`}
                   title="Overview & Analytics - สรุปภาพรวมและวิเคราะห์ข้อมูล"
                 >
@@ -335,7 +406,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                 className={`relative flex flex-col items-center justify-center px-3.5 py-1.5 rounded-full transition-all duration-200 cursor-pointer active:scale-95 min-w-[58px] ${
                   activeView === 'progress_input'
                     ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 shadow-sm font-black ring-1 ring-amber-300/70'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                    : 'text-slate-200 hover:text-white hover:bg-white/10'
                 }`}
                 title="Progress Entry - บันทึกเปอร์เซ็นต์ความคืบหน้าร้านค้า"
               >
@@ -354,7 +425,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                   className={`relative flex flex-col items-center justify-center px-3.5 py-1.5 rounded-full transition-all duration-200 cursor-pointer active:scale-95 min-w-[58px] ${
                     activeView === 'matrix'
                       ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 shadow-sm font-black ring-1 ring-amber-300/70'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                      : 'text-slate-200 hover:text-white hover:bg-white/10'
                   }`}
                   title="Branch Matrix - ตารางเปรียบเทียบทุกสาขา"
                 >
@@ -373,7 +444,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                 className={`relative flex flex-col items-center justify-center px-3.5 py-1.5 rounded-full transition-all duration-200 cursor-pointer active:scale-95 min-w-[58px] ${
                   activeView === 'branch'
                     ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 shadow-sm font-black ring-1 ring-amber-300/70'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                    : 'text-slate-200 hover:text-white hover:bg-white/10'
                 }`}
                 title="Branches - จัดการและดูข้อมูลสาขา"
               >
@@ -392,13 +463,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                   className={`relative flex flex-col items-center justify-center px-3.5 py-1.5 rounded-full transition-all duration-200 cursor-pointer active:scale-95 min-w-[58px] ${
                     activeView === 'drawing_docs'
                       ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 shadow-sm font-black ring-1 ring-amber-300/70'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                      : 'text-slate-200 hover:text-white hover:bg-white/10'
                   }`}
                   title="Drawings & Documents - แบบและเอกสารประกอบ"
                 >
                   <div className="relative">
                     <FileSpreadsheet className="w-4 h-4 shrink-0 transition-transform group-hover:scale-110" />
-                    <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-slate-50" />
+                    <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-slate-900" />
                   </div>
                   <span className="text-[10px] font-bold tracking-tight mt-0.5 leading-none">Drawings</span>
                   {activeView === 'drawing_docs' && (
@@ -415,13 +486,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                   className={`relative flex flex-col items-center justify-center px-3.5 py-1.5 rounded-full transition-all duration-200 cursor-pointer active:scale-95 min-w-[58px] ${
                     activeView === 'opened_stores'
                       ? 'bg-gradient-to-b from-emerald-400 to-teal-500 text-slate-950 shadow-sm font-black ring-1 ring-emerald-300/70'
-                      : 'text-slate-600 hover:text-emerald-700 hover:bg-white'
+                      : 'text-slate-200 hover:text-emerald-300 hover:bg-white/10'
                   }`}
                   title="ร้านค้าที่เปิด Partition / เปิดดำเนินการแล้ว"
                 >
                   <div className="relative">
                     <DoorOpen className="w-4 h-4 shrink-0 transition-transform group-hover:scale-110" />
-                    <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-slate-50 animate-pulse" />
+                    <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-slate-900 animate-pulse" />
                   </div>
                   <span className="text-[10px] font-bold tracking-tight mt-0.5 leading-none">เปิดแล้ว</span>
                   {activeView === 'opened_stores' && (
@@ -438,13 +509,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                   className={`relative flex flex-col items-center justify-center px-3.5 py-1.5 rounded-full transition-all duration-200 cursor-pointer active:scale-95 min-w-[58px] ${
                     activeView === 'staff'
                       ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 shadow-sm font-black ring-1 ring-amber-300/70'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                      : 'text-slate-200 hover:text-white hover:bg-white/10'
                   }`}
                   title="ระบบจัดการรายชื่อเจ้าหน้าที่ประจำสาขา"
                 >
                   <div className="relative">
                     <Users className="w-4 h-4 shrink-0 transition-transform group-hover:scale-110" />
-                    <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-slate-50" />
+                    <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-slate-900" />
                   </div>
                   <span className="text-[10px] font-bold tracking-tight mt-0.5 leading-none">Staff</span>
                   {activeView === 'staff' && (
@@ -461,7 +532,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                   className={`relative flex flex-col items-center justify-center px-3.5 py-1.5 rounded-full transition-all duration-200 cursor-pointer active:scale-95 min-w-[58px] ${
                     activeView === 'admin'
                       ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 shadow-sm font-black ring-1 ring-amber-300/70'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                      : 'text-slate-200 hover:text-white hover:bg-white/10'
                   }`}
                   title="Admin Settings & Users"
                 >
@@ -477,103 +548,42 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
 
           {/* User Controls & OP Staff Info Switcher */}
           <div className="flex items-center space-x-2 shrink-0">
-            {/* Database Cloud Sync Status & Quick Check Button (Continuous 24/7 Online Sync) */}
-            {currentUser?.role === 'admin' ? (
+            {/* Google Sheet Database Connection Status (Admin Only) */}
+            {currentUser?.role === 'admin' && (
               <div className="flex items-center space-x-1.5">
                 <button
+                  type="button"
                   id="navbar-google-sheets-sync-btn"
                   onClick={() => setShowGoogleSyncModal(true)}
-                  className={`h-9 px-3.5 rounded-full flex items-center space-x-2 text-xs font-semibold border shadow-xs select-none shrink-0 transition-all hover:scale-105 active:scale-95 cursor-pointer ${
-                    syncConfig.isConnected
-                      ? 'bg-emerald-50 hover:bg-emerald-100/70 border-emerald-200 text-emerald-700'
-                      : 'bg-slate-50 hover:border-slate-300 border-slate-200 text-slate-600'
-                  }`}
-                  title={
-                    syncConfig.status === 'syncing' || isRefreshingDb
-                      ? 'กำลังเชื่อมต่อและซิงค์ข้อมูลกับฐานข้อมูลแบบเรียลไทม์...'
-                      : syncConfig.isConnected
-                      ? `ฐานข้อมูลออนไลน์ตลอดเวลา (Online Realtime 🟢) - ซิงค์ล่าสุด: ${syncConfig.lastSyncedAt || 'พร้อมใช้งาน'} • คลิกเพื่อตั้งค่าระบบ`
-                      : 'ฐานข้อมูลออฟไลน์ (Database Offline 🔴) • คลิกเพื่อเชื่อมต่อ Google Sheets'
-                  }
+                  className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border shadow-xs select-none shrink-0 transition-all hover:scale-105 active:scale-95 cursor-pointer ${sheetStatus.pillClass}`}
+                  title={`${sheetStatus.labelFull}${syncConfig.lastSyncedAt ? ` • ซิงค์ล่าสุด: ${syncConfig.lastSyncedAt}` : ''}${!isOnline ? ' • อุปกรณ์ออฟไลน์' : ''} • คลิกเพื่อตั้งค่า Google Sheet`}
+                  aria-label={sheetStatus.labelFull}
                 >
-                  <Database
-                    className={`w-3.5 h-3.5 ${
-                      syncConfig.status === 'syncing' || isRefreshingDb
-                        ? 'text-amber-500 animate-spin'
-                        : syncConfig.isConnected
-                        ? 'text-emerald-600'
-                        : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="relative flex h-2 w-2">
-                    {(syncConfig.status === 'syncing' || isRefreshingDb || syncConfig.isConnected) && (
+                  {isSheetSyncing ? (
+                    <RefreshCw className={`w-4 h-4 shrink-0 animate-spin ${sheetStatus.iconColor}`} />
+                  ) : isSheetNeedsReauth || isSheetError ? (
+                    <AlertCircle className={`w-4 h-4 shrink-0 ${sheetStatus.iconColor}`} />
+                  ) : (
+                    <FileSpreadsheet className={`w-4 h-4 shrink-0 ${sheetStatus.iconColor}`} />
+                  )}
+                  <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5 shrink-0">
+                    {sheetStatus.ping && (
                       <span
-                        className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                          syncConfig.status === 'syncing' || isRefreshingDb ? 'bg-amber-400' : 'bg-emerald-500'
-                        }`}
+                        className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${sheetStatus.dotClass}`}
                       />
                     )}
-                    <span
-                      className={`relative inline-flex rounded-full h-2 w-2 ${
-                        syncConfig.status === 'syncing' || isRefreshingDb
-                          ? 'bg-amber-400'
-                          : syncConfig.isConnected
-                          ? 'bg-emerald-500'
-                          : 'bg-rose-500'
-                      }`}
-                    />
-                  </span>
-                  <span className="font-mono text-[11px] font-bold tracking-wider hidden sm:inline">
-                    {syncConfig.isConnected ? 'DB ONLINE' : 'OFFLINE'}
+                    <span className={`relative inline-flex rounded-full h-2.5 w-2.5 border-2 border-white ${sheetStatus.dotClass}`} />
                   </span>
                 </button>
 
                 <button
-                  onClick={handleManualRefreshDatabase}
-                  disabled={isRefreshingDb}
-                  className="w-9 h-9 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 hover:border-slate-300 flex items-center justify-center text-slate-600 hover:text-slate-900 transition shadow-xs active:scale-95 disabled:opacity-50"
-                  title={`ดึงข้อมูลล่าสุดจากฐานข้อมูลทันที (ซิงค์ล่าสุด: ${syncConfig.lastSyncedAt || 'ก่อนหน้า'})`}
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingDb ? 'animate-spin text-amber-500' : ''}`} />
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center space-x-1.5">
-                <button
                   type="button"
                   onClick={handleManualRefreshDatabase}
                   disabled={isRefreshingDb}
-                  id="navbar-google-sheets-sync-btn"
-                  className={`h-9 px-3.5 rounded-full flex items-center space-x-2 text-xs font-semibold border shadow-xs select-none shrink-0 transition-all hover:scale-105 active:scale-95 cursor-pointer ${
-                    syncConfig.isConnected
-                      ? 'bg-emerald-50 hover:bg-emerald-100/70 border-emerald-200 text-emerald-700'
-                      : 'bg-slate-50 hover:border-slate-300 border-slate-200 text-slate-600'
-                  }`}
-                  title={
-                    syncConfig.isConnected
-                      ? `ระบบฐานข้อมูลออนไลน์แบบเรียลไทม์ (Live Online 🟢) - ซิงค์ล่าสุด: ${syncConfig.lastSyncedAt || 'เรียลไทม์'} • คลิกเพื่อดึงข้อมูลล่าสุด`
-                      : 'สถานะออฟไลน์ (Offline) • คลิกเพื่อตรวจสอบข้อมูลล่าสุด'
-                  }
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 hover:border-white/35 flex items-center justify-center text-slate-100 hover:text-white transition shadow-xs active:scale-95 disabled:opacity-50 shrink-0"
+                  title={`ตรวจสอบและดึงข้อมูลล่าสุดจากฐานข้อมูล (ซิงค์ล่าสุด: ${syncConfig.lastSyncedAt || 'ยังไม่มี'})`}
                 >
-                  <Database
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      syncConfig.isConnected ? 'text-emerald-600' : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="relative flex h-2 w-2">
-                    {syncConfig.isConnected && (
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />
-                    )}
-                    <span
-                      className={`relative inline-flex rounded-full h-2 w-2 ${
-                        syncConfig.isConnected ? 'bg-emerald-500' : 'bg-rose-500'
-                      }`}
-                    />
-                  </span>
-                  <span className="font-mono text-[11px] font-bold tracking-wider">
-                    {syncConfig.isConnected ? 'ONLINE' : 'OFFLINE'}
-                  </span>
-                  <RefreshCw className={`w-3 h-3 ml-0.5 ${isRefreshingDb ? 'animate-spin text-amber-500' : 'text-slate-500'}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingDb ? 'animate-spin text-amber-300' : ''}`} />
                 </button>
               </div>
             )}
@@ -976,15 +986,15 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
         </div>
 
         {/* Mobile View Navigation Bar - Capsule Style */}
-        <div className="lg:hidden py-1.5 border-t border-slate-200">
-          <div className="flex items-center space-x-1 overflow-x-auto px-1 no-scrollbar bg-slate-50 p-1 rounded-full border border-slate-200">
+        <div className="lg:hidden py-1.5 border-t border-white/15">
+          <div className="flex items-center space-x-1 overflow-x-auto px-1 no-scrollbar bg-slate-900/60 p-1 rounded-full border border-white/15">
             {isAdmin && (
               <button
                 onClick={() => setActiveView('analytics')}
                 className={`flex flex-col items-center justify-center px-3 py-1 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 transition ${
                   activeView === 'analytics' || activeView === 'all_in_one'
                     ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 font-black shadow-sm ring-1 ring-amber-300/70'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-200 hover:text-white'
                 }`}
               >
                 <BarChart3 className="w-3.5 h-3.5" />
@@ -997,7 +1007,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
               className={`flex flex-col items-center justify-center px-3 py-1 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 transition ${
                 activeView === 'progress_input' 
                   ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 font-black shadow-sm ring-1 ring-amber-300/70' 
-                  : 'text-slate-600 hover:text-slate-900'
+                  : 'text-slate-200 hover:text-white'
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1010,7 +1020,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                 className={`flex flex-col items-center justify-center px-3 py-1 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 transition ${
                   activeView === 'matrix' 
                     ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 font-black shadow-sm ring-1 ring-amber-300/70' 
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-200 hover:text-white'
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
@@ -1023,7 +1033,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
               className={`flex flex-col items-center justify-center px-3 py-1 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 transition ${
                 activeView === 'branch' 
                   ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 font-black shadow-sm ring-1 ring-amber-300/70' 
-                  : 'text-slate-600 hover:text-slate-900'
+                  : 'text-slate-200 hover:text-white'
               }`}
             >
               <Store className="w-3.5 h-3.5" />
@@ -1036,12 +1046,12 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                 className={`flex flex-col items-center justify-center px-3 py-1 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 transition ${
                   activeView === 'drawing_docs' 
                     ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 font-black shadow-sm ring-1 ring-amber-300/70' 
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-200 hover:text-white'
                 }`}
               >
                 <div className="relative">
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span className="absolute -top-1 -right-1 w-1.5 h-1.5 rounded-full bg-amber-400 ring-1 ring-slate-50" />
+                  <span className="absolute -top-1 -right-1 w-1.5 h-1.5 rounded-full bg-amber-400 ring-1 ring-slate-900" />
                 </div>
                 <span className="mt-0.5 leading-tight">Drawings</span>
               </button>
@@ -1053,12 +1063,12 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                 className={`flex flex-col items-center justify-center px-3 py-1 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 transition ${
                   activeView === 'opened_stores' 
                     ? 'bg-gradient-to-b from-emerald-400 to-teal-500 text-slate-950 font-black shadow-sm ring-1 ring-emerald-300/70' 
-                    : 'text-slate-600 hover:text-emerald-700'
+                    : 'text-slate-200 hover:text-emerald-300'
                 }`}
               >
                 <div className="relative">
                   <DoorOpen className="w-3.5 h-3.5" />
-                  <span className="absolute -top-1 -right-1 w-1.5 h-1.5 rounded-full bg-emerald-500 ring-1 ring-slate-50 animate-pulse" />
+                  <span className="absolute -top-1 -right-1 w-1.5 h-1.5 rounded-full bg-emerald-400 ring-1 ring-slate-900 animate-pulse" />
                 </div>
                 <span className="mt-0.5 leading-tight">เปิดแล้ว</span>
               </button>
@@ -1070,12 +1080,12 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                 className={`flex flex-col items-center justify-center px-3 py-1 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 transition ${
                   activeView === 'staff' 
                     ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 font-black shadow-sm ring-1 ring-amber-300/70' 
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-200 hover:text-white'
                 }`}
               >
                 <div className="relative">
                   <Users className="w-3.5 h-3.5" />
-                  <span className="absolute -top-1 -right-1 w-1.5 h-1.5 rounded-full bg-amber-400 ring-1 ring-slate-50" />
+                  <span className="absolute -top-1 -right-1 w-1.5 h-1.5 rounded-full bg-amber-400 ring-1 ring-slate-900" />
                 </div>
                 <span className="mt-0.5 leading-tight">Staff</span>
               </button>
@@ -1087,7 +1097,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
                 className={`flex flex-col items-center justify-center px-3 py-1 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 transition ${
                   activeView === 'admin' 
                     ? 'bg-gradient-to-b from-amber-400 to-yellow-500 text-slate-950 font-black shadow-sm ring-1 ring-amber-300/70' 
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-200 hover:text-white'
                 }`}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
@@ -1098,11 +1108,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenLogin }) => {
         </div>
       </div>
 
-      {/* Google Sheets Sync & Online Cloud DB Modal */}
-      <GoogleSheetsSyncModal
-        isOpen={showGoogleSyncModal}
-        onClose={() => setShowGoogleSyncModal(false)}
-      />
+      {/* Google Sheets Sync & Online Cloud DB Modal (Admin Only) */}
+      {currentUser?.role === 'admin' && (
+        <GoogleSheetsSyncModal
+          isOpen={showGoogleSyncModal}
+          onClose={() => setShowGoogleSyncModal(false)}
+        />
+      )}
     </header>
   );
 };

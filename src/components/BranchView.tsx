@@ -330,16 +330,16 @@ export const BranchView: React.FC<BranchViewProps> = ({
       {/* Store List */}
       <div className="space-y-4">
         {branchStores.length === 0 ? (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center text-slate-400">
-            <Store className="w-12 h-12 opacity-30 mx-auto mb-3" />
-            <h3 className="text-base font-bold text-slate-200">ยังไม่มีข้อมูลร้านค้าในสาขา {currentBranch.code}</h3>
-            <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center text-slate-600 shadow-xs">
+            <Store className="w-12 h-12 opacity-40 mx-auto mb-3 text-slate-400" />
+            <h3 className="text-base font-bold text-slate-900">ยังไม่มีข้อมูลร้านค้าในสาขา {currentBranch.code}</h3>
+            <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
               กดปุ่มเพิ่มร้านค้าใหม่เพื่อเริ่มติดตามความคืบหน้างามระบบและอาคาร
             </p>
             {canEdit && (
               <button
-                onClick={() => onOpenAddStore(effectiveBranchId)}
-                className="mt-4 px-4 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-xl text-xs font-semibold inline-flex items-center space-x-1.5 shadow transition"
+                onClick={() => onOpenAddStore?.(effectiveBranchId)}
+                className="mt-4 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold inline-flex items-center space-x-1.5 shadow-xs transition cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>เพิ่มร้านค้าตกแต่งแรก</span>
@@ -349,40 +349,32 @@ export const BranchView: React.FC<BranchViewProps> = ({
         ) : (
           branchStores.map((store) => {
             const isEditingThisProgress = editingProgressStoreId === store.id;
-            const avgProgress = Math.round(
-              (store.progress.electrical +
-                store.progress.hvac +
-                store.progress.sanitary +
-                store.progress.overallSystems +
-                store.progress.architectural) /
-                5
-            );
 
             return (
               <div
                 key={store.id}
-                className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4 text-white hover:border-slate-700 transition"
+                className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4 text-slate-900 hover:border-sky-300 hover:shadow-sm transition"
               >
                 {/* Store Top Title & Info Bar */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
                   <div>
                     <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-500/20 text-sky-400 border border-sky-500/30">
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-50 text-sky-800 border border-sky-200">
                         {store.unitNo || 'ไม่ระบุห้อง'}
                       </span>
-                      <h3 className="text-base font-bold text-white">{store.storeName}</h3>
+                      <h3 className="text-base font-black text-slate-900">{store.storeName}</h3>
                       {store.isPartitionOpened ? (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 inline-flex items-center gap-1">
-                          <DoorOpen className="w-3 h-3 text-emerald-400" />
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1">
+                          <DoorOpen className="w-3 h-3 text-emerald-600" />
                           <span>เปิด Partition แล้ว</span>
                         </span>
                       ) : (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
                           กั้น Partition
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-400 mt-1">
+                    <p className="text-xs text-slate-500 mt-1">
                       โซน: {store.zone || '-'} | หมวดหมู่: {store.category || '-'}
                     </p>
                   </div>
@@ -407,10 +399,10 @@ export const BranchView: React.FC<BranchViewProps> = ({
                             partitionOpenedBy: nextState ? (currentUser?.name || 'เจ้าหน้าที่ OP') : undefined,
                           });
                         }}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 border shadow-2xs ${
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 border shadow-2xs cursor-pointer ${
                           store.isPartitionOpened
-                            ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/40'
-                            : 'bg-slate-800 hover:bg-emerald-600 hover:text-white text-slate-300 border-slate-700'
+                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                            : 'bg-slate-50 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 text-slate-700 border-slate-200'
                         }`}
                         title={store.isPartitionOpened ? 'คลิกเพื่อสลับสถานะ Partition' : 'คลิกเมื่อร้านค้าเปิด Partition เรียบร้อย'}
                       >
@@ -420,15 +412,15 @@ export const BranchView: React.FC<BranchViewProps> = ({
                     )}
 
                     <div className="text-right mr-2">
-                      <p className="text-[10px] text-slate-400">Grand Opening</p>
-                      <p className="text-xs font-bold text-rose-400">{store.grandOpeningDate}</p>
+                      <p className="text-[10px] text-slate-500">Grand Opening</p>
+                      <p className="text-xs font-bold text-rose-600">{store.grandOpeningDate}</p>
                     </div>
 
                     {canEdit && (
                       <>
                         <button
-                          onClick={() => onOpenEditStore(store)}
-                          className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition"
+                          onClick={() => onOpenEditStore?.(store)}
+                          className="p-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 rounded-lg border border-slate-200 transition cursor-pointer"
                           title="แก้ไขข้อมูลร้าน"
                         >
                           <Edit3 className="w-4 h-4" />
@@ -440,7 +432,7 @@ export const BranchView: React.FC<BranchViewProps> = ({
                               deleteStore(store.id);
                             }
                           }}
-                          className="p-1.5 bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 rounded-lg border border-slate-700 transition"
+                          className="p-1.5 bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-lg border border-slate-200 hover:border-rose-200 transition cursor-pointer"
                           title="ลบร้านค้า"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -453,8 +445,8 @@ export const BranchView: React.FC<BranchViewProps> = ({
                 {/* Progress Sliders / Viewer Grid */}
                 <div>
                   <div className="flex items-center justify-between mb-3">
-                    <h4 className="text-xs font-bold text-slate-300 flex items-center space-x-1.5">
-                      <Settings2 className="w-4 h-4 text-sky-400" />
+                    <h4 className="text-xs font-bold text-slate-700 flex items-center space-x-1.5">
+                      <Settings2 className="w-4 h-4 text-sky-600" />
                       <span>ความก้าวหน้าแต่ละงานระบบ (% Progress)</span>
                     </h4>
 
@@ -462,7 +454,7 @@ export const BranchView: React.FC<BranchViewProps> = ({
                       !isEditingThisProgress ? (
                         <button
                           onClick={() => handleStartEditProgress(store)}
-                          className="text-xs text-sky-400 hover:text-sky-300 font-semibold flex items-center space-x-1"
+                          className="text-xs text-sky-700 hover:text-sky-800 font-semibold flex items-center space-x-1 cursor-pointer"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                           <span>ปรับแก้เปอร์เซ็นต์</span>
@@ -470,7 +462,7 @@ export const BranchView: React.FC<BranchViewProps> = ({
                       ) : (
                         <button
                           onClick={() => handleSaveProgress(store.id)}
-                          className="px-3 py-1 bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold rounded-lg flex items-center space-x-1 shadow transition"
+                          className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center space-x-1 shadow-xs transition cursor-pointer"
                         >
                           <Save className="w-3.5 h-3.5" />
                           <span>บันทึก %</span>
@@ -481,9 +473,9 @@ export const BranchView: React.FC<BranchViewProps> = ({
 
                   {isEditingThisProgress ? (
                     /* Inline Interactive Slider Inputs */
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 bg-slate-800/80 p-4 rounded-xl border border-sky-500/30">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 bg-sky-50/50 p-4 rounded-xl border border-sky-200">
                       <div>
-                        <div className="flex justify-between text-xs font-medium text-emerald-400 mb-1">
+                        <div className="flex justify-between text-xs font-semibold text-emerald-700 mb-1">
                           <span>ไฟฟ้า</span>
                           <span>{tempProgress.electrical}%</span>
                         </div>
@@ -495,12 +487,12 @@ export const BranchView: React.FC<BranchViewProps> = ({
                           onChange={(e) =>
                             setTempProgress({ ...tempProgress, electrical: parseInt(e.target.value) })
                           }
-                          className="w-full accent-emerald-500 cursor-pointer"
+                          className="w-full accent-emerald-600 cursor-pointer"
                         />
                       </div>
 
                       <div>
-                        <div className="flex justify-between text-xs font-medium text-cyan-400 mb-1">
+                        <div className="flex justify-between text-xs font-semibold text-cyan-700 mb-1">
                           <span>แอร์</span>
                           <span>{tempProgress.hvac}%</span>
                         </div>
@@ -512,12 +504,12 @@ export const BranchView: React.FC<BranchViewProps> = ({
                           onChange={(e) =>
                             setTempProgress({ ...tempProgress, hvac: parseInt(e.target.value) })
                           }
-                          className="w-full accent-cyan-500 cursor-pointer"
+                          className="w-full accent-cyan-600 cursor-pointer"
                         />
                       </div>
 
                       <div>
-                        <div className="flex justify-between text-xs font-medium text-blue-400 mb-1">
+                        <div className="flex justify-between text-xs font-semibold text-blue-700 mb-1">
                           <span>สุขาภิบาล</span>
                           <span>{tempProgress.sanitary}%</span>
                         </div>
@@ -529,12 +521,12 @@ export const BranchView: React.FC<BranchViewProps> = ({
                           onChange={(e) =>
                             setTempProgress({ ...tempProgress, sanitary: parseInt(e.target.value) })
                           }
-                          className="w-full accent-blue-500 cursor-pointer"
+                          className="w-full accent-blue-600 cursor-pointer"
                         />
                       </div>
 
                       <div>
-                        <div className="flex justify-between text-xs font-medium text-amber-400 mb-1">
+                        <div className="flex justify-between text-xs font-semibold text-amber-700 mb-1">
                           <span>งานระบบ</span>
                           <span>{tempProgress.overallSystems}%</span>
                         </div>
@@ -551,7 +543,7 @@ export const BranchView: React.FC<BranchViewProps> = ({
                       </div>
 
                       <div>
-                        <div className="flex justify-between text-xs font-medium text-pink-400 mb-1">
+                        <div className="flex justify-between text-xs font-semibold text-rose-700 mb-1">
                           <span>งานอาคาร</span>
                           <span>{tempProgress.architectural}%</span>
                         </div>
@@ -563,50 +555,50 @@ export const BranchView: React.FC<BranchViewProps> = ({
                           onChange={(e) =>
                             setTempProgress({ ...tempProgress, architectural: parseInt(e.target.value) })
                           }
-                          className="w-full accent-pink-500 cursor-pointer"
+                          className="w-full accent-rose-500 cursor-pointer"
                         />
                       </div>
                     </div>
                   ) : (
                     /* Read-Only Grid View */
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                      <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700/60">
-                        <p className="text-[11px] font-medium text-slate-400">งานระบบไฟฟ้า</p>
-                        <p className="text-lg font-bold text-emerald-400 mt-0.5">{store.progress.electrical}%</p>
-                        <div className="w-full bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
-                          <div className="bg-emerald-400 h-full rounded-full" style={{ width: `${store.progress.electrical}%` }} />
+                      <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
+                        <p className="text-[11px] font-medium text-slate-500">งานระบบไฟฟ้า</p>
+                        <p className="text-lg font-black text-emerald-700 mt-0.5 font-mono">{store.progress.electrical}%</p>
+                        <div className="w-full bg-slate-200/80 h-1.5 rounded-full mt-1.5 overflow-hidden">
+                          <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${store.progress.electrical}%` }} />
                         </div>
                       </div>
 
-                      <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700/60">
-                        <p className="text-[11px] font-medium text-slate-400">งานปรับอากาศ</p>
-                        <p className="text-lg font-bold text-cyan-400 mt-0.5">{store.progress.hvac}%</p>
-                        <div className="w-full bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
-                          <div className="bg-cyan-400 h-full rounded-full" style={{ width: `${store.progress.hvac}%` }} />
+                      <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
+                        <p className="text-[11px] font-medium text-slate-500">งานปรับอากาศ</p>
+                        <p className="text-lg font-black text-cyan-700 mt-0.5 font-mono">{store.progress.hvac}%</p>
+                        <div className="w-full bg-slate-200/80 h-1.5 rounded-full mt-1.5 overflow-hidden">
+                          <div className="bg-cyan-500 h-full rounded-full" style={{ width: `${store.progress.hvac}%` }} />
                         </div>
                       </div>
 
-                      <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700/60">
-                        <p className="text-[11px] font-medium text-slate-400">สุขาภิบาล</p>
-                        <p className="text-lg font-bold text-blue-400 mt-0.5">{store.progress.sanitary}%</p>
-                        <div className="w-full bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
-                          <div className="bg-blue-400 h-full rounded-full" style={{ width: `${store.progress.sanitary}%` }} />
+                      <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
+                        <p className="text-[11px] font-medium text-slate-500">สุขาภิบาล</p>
+                        <p className="text-lg font-black text-blue-700 mt-0.5 font-mono">{store.progress.sanitary}%</p>
+                        <div className="w-full bg-slate-200/80 h-1.5 rounded-full mt-1.5 overflow-hidden">
+                          <div className="bg-blue-500 h-full rounded-full" style={{ width: `${store.progress.sanitary}%` }} />
                         </div>
                       </div>
 
-                      <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700/60">
-                        <p className="text-[11px] font-medium text-slate-400">งานระบบรวม</p>
-                        <p className="text-lg font-bold text-amber-400 mt-0.5">{store.progress.overallSystems}%</p>
-                        <div className="w-full bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
-                          <div className="bg-amber-400 h-full rounded-full" style={{ width: `${store.progress.overallSystems}%` }} />
+                      <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
+                        <p className="text-[11px] font-medium text-slate-500">งานระบบรวม</p>
+                        <p className="text-lg font-black text-amber-700 mt-0.5 font-mono">{store.progress.overallSystems}%</p>
+                        <div className="w-full bg-slate-200/80 h-1.5 rounded-full mt-1.5 overflow-hidden">
+                          <div className="bg-amber-500 h-full rounded-full" style={{ width: `${store.progress.overallSystems}%` }} />
                         </div>
                       </div>
 
-                      <div className="bg-slate-800/60 p-3 rounded-xl border border-slate-700/60 col-span-2 sm:col-span-1">
-                        <p className="text-[11px] font-medium text-slate-400">งานอาคาร/โครงสร้าง</p>
-                        <p className="text-lg font-bold text-pink-400 mt-0.5">{store.progress.architectural}%</p>
-                        <div className="w-full bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
-                          <div className="bg-pink-400 h-full rounded-full" style={{ width: `${store.progress.architectural}%` }} />
+                      <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80 col-span-2 sm:col-span-1">
+                        <p className="text-[11px] font-medium text-slate-500">งานอาคาร/โครงสร้าง</p>
+                        <p className="text-lg font-black text-rose-700 mt-0.5 font-mono">{store.progress.architectural}%</p>
+                        <div className="w-full bg-slate-200/80 h-1.5 rounded-full mt-1.5 overflow-hidden">
+                          <div className="bg-rose-500 h-full rounded-full" style={{ width: `${store.progress.architectural}%` }} />
                         </div>
                       </div>
                     </div>
@@ -616,31 +608,31 @@ export const BranchView: React.FC<BranchViewProps> = ({
                 {/* Additional Details & Contact Info */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 text-xs">
                   {/* Contractor & Phone */}
-                  <div className="bg-slate-800/40 p-3 rounded-xl border border-slate-700/40 space-y-1">
-                    <p className="font-semibold text-slate-300 flex items-center space-x-1.5">
-                      <UserIcon className="w-3.5 h-3.5 text-sky-400" />
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-1">
+                    <p className="font-semibold text-slate-600 flex items-center space-x-1.5">
+                      <UserIcon className="w-3.5 h-3.5 text-sky-600" />
                       <span>ผู้รับเหมา / ผู้ติดต่อ:</span>
                     </p>
-                    <p className="text-slate-200">{store.contractorName || 'ไม่ได้ระบุ'}</p>
+                    <p className="text-slate-900 font-medium">{store.contractorName || 'ไม่ได้ระบุ'}</p>
                     {store.contractorPhone && (
-                      <p className="text-slate-400 flex items-center space-x-1">
-                        <Phone className="w-3 h-3 text-emerald-400" />
+                      <p className="text-slate-600 flex items-center space-x-1">
+                        <Phone className="w-3 h-3 text-emerald-600" />
                         <span>{store.contractorPhone}</span>
                       </p>
                     )}
                   </div>
 
                   {/* Notes */}
-                  <div className="bg-slate-800/40 p-3 rounded-xl border border-slate-700/40 space-y-1">
-                    <p className="font-semibold text-slate-300">หมายเหตุ / ความคืบหน้า:</p>
-                    <p className="text-slate-300 italic">{store.notes || 'ไม่มีหมายเหตุเพิ่มเติม'}</p>
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-1">
+                    <p className="font-semibold text-slate-600">หมายเหตุ / ความคืบหน้า:</p>
+                    <p className="text-slate-700 italic">{store.notes || 'ไม่มีหมายเหตุเพิ่มเติม'}</p>
                   </div>
                 </div>
 
                 {/* Milestones Checklist */}
                 {store.milestones && store.milestones.length > 0 && (
-                  <div className="pt-2 border-t border-slate-800">
-                    <p className="text-xs font-semibold text-slate-400 mb-2">รายการตรวจสอบ (Milestone Checkpoints):</p>
+                  <div className="pt-2 border-t border-slate-100">
+                    <p className="text-xs font-semibold text-slate-500 mb-2">รายการตรวจสอบ (Milestone Checkpoints):</p>
                     <div className="flex flex-wrap gap-2">
                       {store.milestones.map((m) => (
                         <button
@@ -649,16 +641,16 @@ export const BranchView: React.FC<BranchViewProps> = ({
                           onClick={() => handleToggleMilestone(store, m.id)}
                           className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
                             m.completed
-                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                              : 'bg-slate-800 border-slate-700 text-slate-400'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                           }`}
                         >
                           {m.completed ? (
-                            <CheckSquare className="w-3.5 h-3.5 text-emerald-400" />
+                            <CheckSquare className="w-3.5 h-3.5 text-emerald-600" />
                           ) : (
-                            <Square className="w-3.5 h-3.5 text-slate-500" />
+                            <Square className="w-3.5 h-3.5 text-slate-400" />
                           )}
-                          <span className={m.completed ? 'line-through text-slate-400' : ''}>{m.title}</span>
+                          <span className={m.completed ? 'line-through text-slate-500' : ''}>{m.title}</span>
                           <span className="text-[10px] opacity-70">({m.dueDate})</span>
                         </button>
                       ))}

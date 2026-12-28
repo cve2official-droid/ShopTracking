@@ -59,6 +59,7 @@ export const AnalyticsDashboard: React.FC = () => {
   });
 
   const [chartType, setChartType] = useState<'line' | 'trend' | 'bar'>('line');
+  const [lineSeriesMode, setLineSeriesMode] = useState<'all' | 'disciplines' | 'volume'>('all');
   const [pieTimeframe, setPieTimeframe] = useState<'daily' | 'monthly' | 'yearly' | 'disciplines'>('monthly');
   const [showExportMenu, setShowExportMenu] = useState(false);
 
@@ -131,16 +132,155 @@ export const AnalyticsDashboard: React.FC = () => {
     PNL: '#9333ea', // Purple
   };
 
-  // Prepare chart data for branches
+  // Safe numeric helper for progress fields
+  const toNum = (val: unknown): number => {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+  };
+
+  // Parse Thai BE (e.g. "24/12/2569 19:20 น.") or AD ("2026-12-24", "24/12/2026") to YYYY-MM-DD
+  const parseDateToYMD = (raw?: string): string | null => {
+    if (!raw || typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (!text) return null;
+
+    // Match YYYY-MM-DD
+    const isoMatch = text.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (isoMatch) {
+      let y = parseInt(isoMatch[1], 10);
+      const m = parseInt(isoMatch[2], 10);
+      const d = parseInt(isoMatch[3], 10);
+      if (y >= 2400) y -= 543;
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+
+    // Match DD/MM/YYYY
+    const dmyMatch = text.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (dmyMatch) {
+      const d = parseInt(dmyMatch[1], 10);
+      const m = parseInt(dmyMatch[2], 10);
+      let y = parseInt(dmyMatch[3], 10);
+      if (y >= 2400) y -= 543;
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+
+    return null;
+  };
+
+  const formatYMDShortTh = (ymd: string | null): string => {
+    if (!ymd) return '-';
+    const parts = ymd.split('-');
+    if (parts.length !== 3) return ymd;
+    const d = parseInt(parts[2], 10);
+    const m = parseInt(parts[1], 10);
+    return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`;
+  };
+
+  const nowDate = new Date();
+  const todayYMD = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+
+  // Compute daily activity counts per store from real timestamps & uploaded photos
+  const getStoreActivityMeta = (s: typeof stores[number]) => {
+    const candidateDates = new Set<string>();
+    const mainDates = [
+      parseDateToYMD(s.lastSubmittedAt),
+      parseDateToYMD(s.updatedAt),
+      parseDateToYMD(s.partitionOpenedDate),
+    ].filter(Boolean) as string[];
+    mainDates.forEach((d) => candidateDates.add(d));
+
+    const photoDates: string[] = [];
+    if (Array.isArray(s.sitePhotos)) {
+      s.sitePhotos.forEach((p) => {
+        const pd = parseDateToYMD(p.uploadedDate) || parseDateToYMD(p.uploadedAt);
+        if (pd) {
+          photoDates.push(pd);
+          candidateDates.add(pd);
+        }
+      });
+    }
+
+    const sortedDates = Array.from(candidateDates).sort();
+    const latestDateYMD = sortedDates.length > 0 ? sortedDates[sortedDates.length - 1] : null;
+    const photosToday = photoDates.filter((d) => d === todayYMD).length;
+    const updatedToday = mainDates.includes(todayYMD) || photosToday > 0;
+    const dailyCountToday = (mainDates.includes(todayYMD) ? 1 : 0) + photosToday;
+    const latestDayCount = latestDateYMD
+      ? (mainDates.includes(latestDateYMD) ? 1 : 0) + photoDates.filter((d) => d === latestDateYMD).length
+      : 0;
+
+    return {
+      updatedToday,
+      photosToday,
+      dailyCountToday,
+      latestDateYMD,
+      latestDayCount,
+    };
+  };
+
+  // Detect whether any store across the app has real activity recorded today
+  const hasAnyTodayActivity = stores.some((s) => getStoreActivityMeta(s).dailyCountToday > 0);
+
+  // Prepare chart data for branches (real counts & per-discipline averages)
   const branchComparisonData = branches.map((b) => {
     const bStores = stores.filter((s) => s.branchId === b.id);
     const avg = getBranchAverageProgress(b.id);
+    const decoratingStores = bStores.filter((s) => s.status !== 'opened');
+    const openedCount = bStores.filter((s) => s.status === 'opened').length;
+
+    const elecAvg = bStores.length > 0
+      ? Math.round(bStores.reduce((sum, s) => sum + toNum(s.progress.electrical), 0) / bStores.length)
+      : 0;
+    const hvacAvg = bStores.length > 0
+      ? Math.round(bStores.reduce((sum, s) => sum + toNum(s.progress.hvac), 0) / bStores.length)
+      : 0;
+    const saniAvg = bStores.length > 0
+      ? Math.round(bStores.reduce((sum, s) => sum + toNum(s.progress.sanitary), 0) / bStores.length)
+      : 0;
+    const overallSysAvg = bStores.length > 0
+      ? Math.round((elecAvg + hvacAvg + saniAvg) / 3)
+      : 0;
+    const archAvg = bStores.length > 0
+      ? Math.round(bStores.reduce((sum, s) => sum + toNum(s.progress.architectural), 0) / bStores.length)
+      : 0;
+
+    // Daily workload derived strictly from real store update/photo timestamps
+    const metas = bStores.map((s) => getStoreActivityMeta(s));
+    const dailyUpdatesToday = metas.reduce((sum, m) => sum + m.dailyCountToday, 0);
+    const branchDates = metas.map((m) => m.latestDateYMD).filter(Boolean).sort() as string[];
+    const latestBranchDate = branchDates.length > 0 ? branchDates[branchDates.length - 1] : null;
+    const latestDayUpdates = latestBranchDate
+      ? metas.reduce((sum, m) => sum + (m.latestDateYMD === latestBranchDate ? Math.max(1, m.latestDayCount) : 0), 0)
+      : 0;
+
+    const dailyWorkload = hasAnyTodayActivity ? dailyUpdatesToday : latestDayUpdates;
+    const workloadDateLabel = hasAnyTodayActivity
+      ? `วันนี้ (${formatYMDShortTh(todayYMD)})`
+      : latestBranchDate
+        ? `ล่าสุด ${formatYMDShortTh(latestBranchDate)}`
+        : 'ยังไม่มีอัปเดต';
+
     return {
       code: b.code,
       name: b.nameTh,
       nameEn: b.nameEn,
       average: avg,
+      remainingPct: Math.max(0, 100 - avg),
       storeCount: bStores.length,
+      decoratingCount: decoratingStores.length,
+      openedCount,
+      dailyWorkload,
+      dailyUpdatesToday,
+      workloadDateLabel,
+      electrical: elecAvg,
+      hvac: hvacAvg,
+      sanitary: saniAvg,
+      overallSystems: overallSysAvg,
+      architectural: archAvg,
       color: branchSolidColors[b.code] || '#3b82f6',
       benchmark: globalAverageProgress,
     };
@@ -148,9 +288,20 @@ export const AnalyticsDashboard: React.FC = () => {
 
   // Store-level comparison data for branch-specific view (for regular staff or branch focus)
   const storeComparisonData = activeStores.map((s, idx) => {
-    const avg = Math.round(
-      (s.progress.electrical + s.progress.hvac + s.progress.sanitary + s.progress.overallSystems + s.progress.architectural) / 5
-    );
+    const electrical = toNum(s.progress.electrical);
+    const hvac = toNum(s.progress.hvac);
+    const sanitary = toNum(s.progress.sanitary);
+    const overallSystems = Math.round((electrical + hvac + sanitary) / 3);
+    const architectural = toNum(s.progress.architectural);
+    const avg = Math.round((electrical + hvac + sanitary + overallSystems + architectural) / 5);
+    const meta = getStoreActivityMeta(s);
+    const dailyWorkload = hasAnyTodayActivity ? meta.dailyCountToday : meta.latestDayCount;
+    const workloadDateLabel = hasAnyTodayActivity
+      ? `วันนี้ (${formatYMDShortTh(todayYMD)})`
+      : meta.latestDateYMD
+        ? `ล่าสุด ${formatYMDShortTh(meta.latestDateYMD)}`
+        : 'ยังไม่มีอัปเดต';
+
     const palette = ['#0284c7', '#059669', '#e11d48', '#ea580c', '#9333ea', '#65a30d', '#d97706', '#0891b2'];
     return {
       code: s.unitNo || s.storeName.substring(0, 7),
@@ -158,13 +309,20 @@ export const AnalyticsDashboard: React.FC = () => {
       unitNo: s.unitNo,
       category: s.category,
       average: avg,
+      remainingPct: Math.max(0, 100 - avg),
+      storeCount: 1,
+      decoratingCount: s.status !== 'opened' ? 1 : 0,
+      openedCount: s.status === 'opened' ? 1 : 0,
+      dailyWorkload,
+      dailyUpdatesToday: meta.dailyCountToday,
+      workloadDateLabel,
       color: palette[idx % palette.length],
       status: s.status,
-      electrical: s.progress.electrical,
-      hvac: s.progress.hvac,
-      sanitary: s.progress.sanitary,
-      overallSystems: s.progress.overallSystems,
-      architectural: s.progress.architectural,
+      electrical,
+      hvac,
+      sanitary,
+      overallSystems,
+      architectural,
     };
   });
 
@@ -606,19 +764,19 @@ export const AnalyticsDashboard: React.FC = () => {
                 <LineChartIcon className="w-4 h-4 text-blue-900" />
                 <span>
                   {isAdmin 
-                    ? '% ภาพรวมความก้าวหน้างานแต่ละสาขา (Branch Progress Line)' 
-                    : `% ความก้าวหน้างานรายร้านค้า สาขา ${activeBranchObj?.nameTh || activeBranchObj?.code || ''}`}
+                    ? 'เปรียบเทียบปริมาณงานต่อวัน ร้านค้าตกแต่ง และค่าเฉลี่ยแต่ละงาน' 
+                    : `เปรียบเทียบงานต่อวันและค่าเฉลี่ยแต่ละงาน สาขา ${activeBranchObj?.nameTh || activeBranchObj?.code || ''}`}
                 </span>
               </h3>
               <p className="text-xs text-slate-500">
                 {isAdmin 
-                  ? 'เปรียบเทียบ % ความก้าวหน้าเฉลี่ยสะสมและแนวโน้มแต่ละสาขา CPN' 
-                  : `ความก้าวหน้าของแต่ละร้านค้าในสาขา ${activeBranchObj?.nameTh || activeBranchObj?.code || ''} (${activeStores.length} ร้านค้า)`}
+                  ? `กราฟเส้นแกนคู่เปรียบเทียบ 6 สาขา • ${hasAnyTodayActivity ? `อัปเดตวันนี้ (${formatYMDShortTh(todayYMD)})` : 'อ้างอิงปริมาณงานวันล่าสุดที่มีบันทึก'}` 
+                  : `เปรียบเทียบงานตกแต่งทั้ง 5 หมวดและปริมาณอัปเดตรายร้านค้า (${activeStores.length} ร้านค้า)`}
               </p>
             </div>
 
             {/* Chart Type Toggles */}
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 self-start sm:self-auto">
+            <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 self-start sm:self-auto shrink-0">
               <button
                 onClick={() => setChartType('line')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 ${
@@ -660,109 +818,380 @@ export const AnalyticsDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* 1. Line / Area Chart View */}
+          {/* 1. Multi-Series Dual-Axis Line Chart View */}
           {chartType === 'line' && (
-            <div className="h-64 w-full pt-2">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart
-                  data={isAdmin ? branchComparisonData : storeComparisonData}
-                  margin={{ top: 15, right: 15, left: -20, bottom: 0 }}
-                >
-                  <defs>
-                    <linearGradient id="lineProgressGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#1e3a8a" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                  <XAxis 
-                    dataKey="code" 
-                    stroke="#64748b" 
-                    fontSize={11} 
-                    fontWeight="bold" 
-                    tickLine={false} 
-                  />
-                  <YAxis 
-                    stroke="#64748b" 
-                    fontSize={12} 
-                    domain={[0, 100]} 
-                    tickFormatter={(v) => `${v}%`} 
-                    tickLine={false} 
-                  />
-                  <Tooltip
-                    cursor={{ stroke: '#94a3b8', strokeWidth: 1, strokeDasharray: '3 3' }}
-                    content={({ active, payload }) => {
-                      if (active && payload && payload.length) {
-                        const data = payload[0].payload;
-                        return (
-                          <div className="bg-slate-900 text-white p-3 rounded-xl shadow-xl text-xs space-y-1.5 border border-amber-400/40 min-w-[170px]">
-                            <div className="flex items-center space-x-2">
-                              <span 
-                                className="w-3 h-3 rounded-full" 
-                                style={{ backgroundColor: data.color }} 
-                              />
-                              <p className="font-bold text-amber-300 text-sm">
-                                {data.name} {data.unitNo ? `(${data.unitNo})` : (data.code ? `(${data.code})` : '')}
-                              </p>
-                            </div>
-                            <div className="pt-1 border-t border-slate-700/80 space-y-1">
-                              <div className="flex justify-between">
-                                <span className="text-slate-300">ความก้าวหน้าเฉลี่ย:</span>
-                                <strong className="text-emerald-400 font-mono text-sm font-black">
-                                  {data.average}%
-                                </strong>
+            <div className="space-y-2.5">
+              {/* Series View Filter Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/90 border border-slate-200/80 rounded-xl px-2.5 py-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setLineSeriesMode('all')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                      lineSeriesMode === 'all'
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    ทั้งหมด
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLineSeriesMode('disciplines')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                      lineSeriesMode === 'disciplines'
+                        ? 'bg-blue-900 text-amber-300 shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    เฉลี่ยแต่ละงาน (%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLineSeriesMode('volume')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                      lineSeriesMode === 'volume'
+                        ? 'bg-emerald-700 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    {isAdmin ? 'ร้านค้า & งาน/วัน' : 'งาน/วัน & คงเหลือ'}
+                  </button>
+                </div>
+                <span className="text-[10px] font-medium text-slate-500 hidden sm:inline">
+                  {lineSeriesMode === 'disciplines'
+                    ? 'แกนซ้าย: ความก้าวหน้า (%)'
+                    : 'ซ้าย: % ความก้าวหน้า • ขวา: จำนวนร้าน / งานต่อวัน'}
+                </span>
+              </div>
+
+              <div className="h-64 w-full pt-1">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={isAdmin ? branchComparisonData : storeComparisonData}
+                    margin={{ top: 10, right: lineSeriesMode === 'disciplines' ? 12 : 4, left: -16, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                    <XAxis
+                      dataKey="code"
+                      stroke="#64748b"
+                      fontSize={11}
+                      fontWeight="bold"
+                      tickLine={false}
+                    />
+                    <YAxis
+                      yAxisId="pct"
+                      stroke="#64748b"
+                      fontSize={11}
+                      domain={[0, 100]}
+                      tickFormatter={(v) => `${v}%`}
+                      tickLine={false}
+                    />
+                    {lineSeriesMode !== 'disciplines' && (
+                      <YAxis
+                        yAxisId="count"
+                        orientation="right"
+                        stroke="#059669"
+                        fontSize={11}
+                        allowDecimals={false}
+                        tickLine={false}
+                        axisLine={false}
+                        width={34}
+                      />
+                    )}
+                    <Tooltip
+                      cursor={{ stroke: '#94a3b8', strokeWidth: 1, strokeDasharray: '3 3' }}
+                      content={({ active, payload }) => {
+                        if (active && payload && payload.length) {
+                          const data = payload[0].payload;
+                          return (
+                            <div className="bg-slate-900 text-white p-3 rounded-xl shadow-xl text-xs space-y-2 border border-amber-400/40 min-w-[235px]">
+                              <div className="flex items-center space-x-2 border-b border-slate-700/80 pb-1.5">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: data.color }}
+                                />
+                                <p className="font-bold text-amber-300 text-xs leading-tight">
+                                  {data.name} {data.unitNo ? `(${data.unitNo})` : (data.code ? `(${data.code})` : '')}
+                                </p>
                               </div>
-                              {isAdmin ? (
-                                <div className="flex justify-between">
-                                  <span className="text-slate-400">ร้านค้าทั้งหมด:</span>
-                                  <span className="text-slate-200 font-mono">{data.storeCount} ร้าน</span>
+
+                              {/* Volume & Store Count */}
+                              <div className="space-y-1 text-[11px]">
+                                {isAdmin ? (
+                                  <>
+                                    <div className="flex items-center justify-between">
+                                      <span className="flex items-center space-x-1.5 text-slate-300">
+                                        <span className="w-2 h-2 rounded-full bg-slate-400 inline-block" />
+                                        <span>ร้านค้าตกแต่ง:</span>
+                                      </span>
+                                      <span className="font-mono font-bold text-white">
+                                        {data.decoratingCount} <span className="text-slate-400 font-normal">/ {data.storeCount} ร้าน</span>
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-slate-400 pl-3.5">เปิดบริการแล้ว:</span>
+                                      <span className="font-mono text-emerald-300">{data.openedCount} ร้าน</span>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-slate-300">หมวดหมู่ร้านค้า:</span>
+                                    <span className="text-slate-200">{data.category || '-'}</span>
+                                  </div>
+                                )}
+                                <div className="flex items-center justify-between">
+                                  <span className="flex items-center space-x-1.5 text-slate-300">
+                                    <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
+                                    <span>ปริมาณงานต่อวัน:</span>
+                                  </span>
+                                  <span className="font-mono font-bold text-emerald-400">
+                                    {data.dailyWorkload} รายการ
+                                  </span>
                                 </div>
-                              ) : (
-                                <div className="flex justify-between">
-                                  <span className="text-slate-400">หมวดหมู่:</span>
-                                  <span className="text-slate-200">{data.category || '-'}</span>
+                                <div className="flex items-center justify-between text-[10px] text-slate-400 pl-3.5">
+                                  <span>รอบข้อมูลอ้างอิง</span>
+                                  <span>{data.workloadDateLabel}</span>
                                 </div>
-                              )}
+                                <div className="flex items-center justify-between">
+                                  <span className="text-slate-400 pl-3.5">งานคงเหลือเฉลี่ย:</span>
+                                  <span className="font-mono text-amber-300">{data.remainingPct}%</span>
+                                </div>
+                              </div>
+
+                              {/* Per-Discipline Averages */}
+                              <div className="pt-1.5 border-t border-slate-700/80 space-y-1 text-[11px]">
+                                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
+                                  ค่าเฉลี่ยงานตกแต่งแต่ละงาน
+                                </p>
+                                <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                                  <div className="flex items-center justify-between">
+                                    <span className="flex items-center space-x-1 text-slate-300">
+                                      <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" />
+                                      <span>ไฟฟ้า:</span>
+                                    </span>
+                                    <span className="font-mono font-bold">{data.electrical}%</span>
+                                  </div>
+                                  <div className="flex items-center justify-between">
+                                    <span className="flex items-center space-x-1 text-slate-300">
+                                      <span className="w-2 h-2 rounded-full bg-cyan-500 inline-block" />
+                                      <span>แอร์:</span>
+                                    </span>
+                                    <span className="font-mono font-bold">{data.hvac}%</span>
+                                  </div>
+                                  <div className="flex items-center justify-between">
+                                    <span className="flex items-center space-x-1 text-slate-300">
+                                      <span className="w-2 h-2 rounded-full bg-teal-500 inline-block" />
+                                      <span>สุขาภิบาล:</span>
+                                    </span>
+                                    <span className="font-mono font-bold">{data.sanitary}%</span>
+                                  </div>
+                                  <div className="flex items-center justify-between">
+                                    <span className="flex items-center space-x-1 text-slate-300">
+                                      <span className="w-2 h-2 rounded-full bg-indigo-400 inline-block" />
+                                      <span>รวมระบบ:</span>
+                                    </span>
+                                    <span className="font-mono font-bold">{data.overallSystems}%</span>
+                                  </div>
+                                  <div className="flex items-center justify-between col-span-2">
+                                    <span className="flex items-center space-x-1 text-slate-300">
+                                      <span className="w-2 h-2 rounded-full bg-rose-400 inline-block" />
+                                      <span>อาคาร / สถาปัตย์:</span>
+                                    </span>
+                                    <span className="font-mono font-bold">{data.architectural}%</span>
+                                  </div>
+                                </div>
+                                <div className="flex items-center justify-between pt-1 mt-1 border-t border-slate-700/60">
+                                  <span className="text-slate-200 font-bold">ความก้าวหน้าเฉลี่ยรวม:</span>
+                                  <strong className="text-emerald-400 font-mono text-xs font-black">
+                                    {data.average}%
+                                  </strong>
+                                </div>
+                              </div>
                             </div>
-                          </div>
+                          );
+                        }
+                        return null;
+                      }}
+                    />
+
+                    <ReferenceLine
+                      yAxisId="pct"
+                      y={globalAverageProgress}
+                      stroke="#cbd5e1"
+                      strokeDasharray="4 4"
+                    />
+
+                    {/* Volume Lines (Right Axis) */}
+                    {lineSeriesMode !== 'disciplines' && isAdmin && (
+                      <Line
+                        yAxisId="count"
+                        type="monotone"
+                        dataKey="decoratingCount"
+                        name="ร้านค้าตกแต่ง (ร้าน)"
+                        stroke="#1e293b"
+                        strokeWidth={2.5}
+                        dot={{ r: 3.5, fill: '#ffffff', stroke: '#1e293b', strokeWidth: 2 }}
+                        activeDot={{ r: 5.5, fill: '#1e293b' }}
+                      />
+                    )}
+                    {lineSeriesMode !== 'disciplines' && (
+                      <Line
+                        yAxisId="count"
+                        type="monotone"
+                        dataKey="dailyWorkload"
+                        name="ปริมาณงานต่อวัน (รายการ)"
+                        stroke="#10b981"
+                        strokeWidth={2.5}
+                        strokeDasharray="5 4"
+                        dot={{ r: 3.5, fill: '#ffffff', stroke: '#10b981', strokeWidth: 2 }}
+                        activeDot={{ r: 5.5, fill: '#10b981' }}
+                      />
+                    )}
+
+                    {/* Discipline Average Lines (Left Axis %) */}
+                    {lineSeriesMode !== 'volume' && (
+                      <>
+                        <Line
+                          yAxisId="pct"
+                          type="monotone"
+                          dataKey="electrical"
+                          name="ไฟฟ้า (%)"
+                          stroke="#f59e0b"
+                          strokeWidth={1.8}
+                          dot={{ r: 2.5 }}
+                          activeDot={{ r: 5 }}
+                        />
+                        <Line
+                          yAxisId="pct"
+                          type="monotone"
+                          dataKey="hvac"
+                          name="ปรับอากาศ (%)"
+                          stroke="#06b6d4"
+                          strokeWidth={1.8}
+                          dot={{ r: 2.5 }}
+                          activeDot={{ r: 5 }}
+                        />
+                        <Line
+                          yAxisId="pct"
+                          type="monotone"
+                          dataKey="sanitary"
+                          name="สุขาภิบาล (%)"
+                          stroke="#14b8a6"
+                          strokeWidth={1.8}
+                          dot={{ r: 2.5 }}
+                          activeDot={{ r: 5 }}
+                        />
+                        <Line
+                          yAxisId="pct"
+                          type="monotone"
+                          dataKey="overallSystems"
+                          name="รวมระบบ 3 ระบบ (%)"
+                          stroke="#6366f1"
+                          strokeWidth={2}
+                          strokeDasharray="3 3"
+                          dot={{ r: 2.5 }}
+                          activeDot={{ r: 5 }}
+                        />
+                        <Line
+                          yAxisId="pct"
+                          type="monotone"
+                          dataKey="architectural"
+                          name="สถาปัตย์ (%)"
+                          stroke="#f43f5e"
+                          strokeWidth={1.8}
+                          dot={{ r: 2.5 }}
+                          activeDot={{ r: 5 }}
+                        />
+                      </>
+                    )}
+
+                    {/* Remaining % line in volume mode for non-admin */}
+                    {lineSeriesMode === 'volume' && !isAdmin && (
+                      <Line
+                        yAxisId="pct"
+                        type="monotone"
+                        dataKey="remainingPct"
+                        name="งานคงเหลือ (%)"
+                        stroke="#f59e0b"
+                        strokeWidth={2}
+                        strokeDasharray="4 4"
+                        dot={{ r: 3 }}
+                      />
+                    )}
+
+                    {/* Overall Average Line (Left Axis %) */}
+                    <Line
+                      yAxisId="pct"
+                      type="monotone"
+                      dataKey="average"
+                      name="เฉลี่ยรวม (%)"
+                      stroke="#1e3a8a"
+                      strokeWidth={3}
+                      dot={(props: any) => {
+                        const { cx, cy, payload } = props;
+                        return (
+                          <g key={`dot-${payload.code}`}>
+                            <circle cx={cx} cy={cy} r={4.5} fill="#ffffff" stroke={payload.color} strokeWidth={2.5} />
+                            <circle cx={cx} cy={cy} r={2} fill={payload.color} />
+                          </g>
                         );
-                      }
-                      return null;
-                    }}
-                  />
-                  <ReferenceLine 
-                    y={100} 
-                    stroke="#10b981" 
-                    strokeDasharray="3 3" 
-                    label={{ value: 'เป้าหมาย 100%', position: 'insideTopRight', fill: '#059669', fontSize: 10, fontWeight: 'bold' }} 
-                  />
-                  <ReferenceLine 
-                    y={globalAverageProgress} 
-                    stroke="#f59e0b" 
-                    strokeDasharray="4 4" 
-                    label={{ value: `เฉลี่ยรวม ${globalAverageProgress}%`, position: 'insideBottomRight', fill: '#d97706', fontSize: 10, fontWeight: 'bold' }} 
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="average"
-                    name="ความก้าวหน้าเฉลี่ย"
-                    stroke="#1e3a8a"
-                    strokeWidth={3}
-                    fillOpacity={1}
-                    fill="url(#lineProgressGradient)"
-                    dot={(props: any) => {
-                      const { cx, cy, payload } = props;
-                      return (
-                        <g key={`dot-${payload.code}`}>
-                          <circle cx={cx} cy={cy} r={6} fill="#ffffff" stroke={payload.color} strokeWidth={3} />
-                          <circle cx={cx} cy={cy} r={3} fill={payload.color} />
-                        </g>
-                      );
-                    }}
-                    activeDot={{ r: 8, stroke: '#ffffff', strokeWidth: 2, fill: '#1e3a8a' }}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
+                      }}
+                      activeDot={{ r: 6.5, stroke: '#ffffff', strokeWidth: 2, fill: '#1e3a8a' }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+
+              {/* Compact Series Legend */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-[11px] text-slate-600">
+                <span className="inline-flex items-center space-x-1 font-bold text-slate-800">
+                  <span className="w-3 h-0.5 bg-blue-900 rounded-full inline-block" />
+                  <span>เฉลี่ยรวม (%)</span>
+                </span>
+                {lineSeriesMode !== 'disciplines' && isAdmin && (
+                  <span className="inline-flex items-center space-x-1 font-semibold text-slate-800">
+                    <span className="w-3 h-0.5 bg-slate-800 rounded-full inline-block" />
+                    <span>ร้านค้าตกแต่ง (ร้าน)</span>
+                  </span>
+                )}
+                {lineSeriesMode !== 'disciplines' && (
+                  <span className="inline-flex items-center space-x-1 font-semibold text-emerald-700">
+                    <span className="w-3 border-t-2 border-dashed border-emerald-500 inline-block" />
+                    <span>ปริมาณงาน/วัน</span>
+                  </span>
+                )}
+                {lineSeriesMode === 'volume' && !isAdmin && (
+                  <span className="inline-flex items-center space-x-1 font-semibold text-amber-700">
+                    <span className="w-3 border-t-2 border-dashed border-amber-500 inline-block" />
+                    <span>งานคงเหลือ (%)</span>
+                  </span>
+                )}
+                {lineSeriesMode !== 'volume' && (
+                  <>
+                    <span className="inline-flex items-center space-x-1">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
+                      <span>ไฟฟ้า</span>
+                    </span>
+                    <span className="inline-flex items-center space-x-1">
+                      <span className="w-2.5 h-2.5 rounded-full bg-cyan-500 inline-block" />
+                      <span>ปรับอากาศ</span>
+                    </span>
+                    <span className="inline-flex items-center space-x-1">
+                      <span className="w-2.5 h-2.5 rounded-full bg-teal-500 inline-block" />
+                      <span>สุขาภิบาล</span>
+                    </span>
+                    <span className="inline-flex items-center space-x-1">
+                      <span className="w-3 border-t-2 border-dashed border-indigo-500 inline-block" />
+                      <span>รวมระบบ</span>
+                    </span>
+                    <span className="inline-flex items-center space-x-1">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" />
+                      <span>สถาปัตย์</span>
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
           )}
 
@@ -917,14 +1346,14 @@ export const AnalyticsDashboard: React.FC = () => {
           {/* Quick Mini Stats Under Chart */}
           <div className="pt-3 border-t border-slate-100">
             {isAdmin ? (
-              <div className="grid grid-cols-6 gap-2 text-center">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
                 {branchComparisonData.map((b) => (
-                  <div 
+                  <div
                     key={b.code}
                     onClick={() => setFilterBranch(b.code)}
                     className={`p-1.5 rounded-xl cursor-pointer transition text-xs flex flex-col items-center ${
-                      filterBranch === b.code 
-                        ? 'bg-amber-100 text-amber-900 font-black ring-1 ring-amber-400' 
+                      filterBranch === b.code
+                        ? 'bg-amber-100 text-amber-900 font-black ring-1 ring-amber-400'
                         : 'hover:bg-slate-50 text-slate-600'
                     }`}
                   >
@@ -933,6 +1362,9 @@ export const AnalyticsDashboard: React.FC = () => {
                       <p className="font-bold text-[11px]">{b.code}</p>
                     </div>
                     <p className="font-black text-slate-900 font-mono text-xs mt-0.5">{b.average}%</p>
+                    <p className="text-[10px] font-medium text-slate-500 mt-0.5 font-mono leading-tight">
+                      {b.decoratingCount} ร้าน • {b.dailyWorkload} งาน
+                    </p>
                   </div>
                 ))}
               </div>

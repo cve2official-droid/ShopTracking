@@ -81,63 +81,63 @@ const MainAppContent: React.FC = () => {
           )
         ) : (
           <>
-            {/* Google Sheets Database Banner (Admin Only) */}
+            {/* Google Sheets Database Icon-Only Controls (Admin Only) */}
             {syncConfig.isConnected ? (
-              <div className="mb-4 px-3.5 py-2.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-emerald-900">
-                <div className="flex items-start space-x-2 min-w-0">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0 mt-1.5" />
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-black text-emerald-800 truncate">
-                      เชื่อมต่อฐานข้อมูล Google Sheet แล้ว ({users.length} ผู้ใช้)
-                    </p>
-                    <p className="text-[10px] text-emerald-700/80">
-                      หน้าเว็บนี้ใช้สำหรับกรอก/อัปเดตข้อมูลเท่านั้น ข้อมูลทั้งหมดเก็บบน Google Sheet
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center space-x-1.5 shrink-0 self-end sm:self-center">
-                  {syncConfig.spreadsheetUrl && (
-                    <a
-                      href={syncConfig.spreadsheetUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-bold transition"
-                    >
-                      <span>เปิด Sheet</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowAdminSyncModal(true)}
-                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-100/70 text-emerald-700 border border-emerald-200 text-[10.5px] font-bold transition cursor-pointer"
+              <div className="mb-2 flex items-center justify-end gap-1.5">
+                {syncConfig.spreadsheetUrl && (
+                  <a
+                    href={syncConfig.spreadsheetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="เปิด Google Sheet"
+                    aria-label="เปิด Google Sheet"
+                    className="w-8 h-8 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 flex items-center justify-center shadow-xs transition active:scale-95"
                   >
-                    จัดการ
-                  </button>
-                </div>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowAdminSyncModal(true)}
+                  title={`เชื่อมต่อฐานข้อมูล Google Sheet แล้ว (${users.length} ผู้ใช้) • คลิกเพื่อจัดการ`}
+                  aria-label="จัดการฐานข้อมูล Google Sheet"
+                  className="relative w-8 h-8 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-700 flex items-center justify-center shadow-xs transition active:scale-95 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 border-2 border-white" />
+                  </span>
+                </button>
               </div>
             ) : (
-              <div className="mb-4 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-slate-700">
-                <div className="flex items-start space-x-2 min-w-0">
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-black text-slate-800">
-                      ฐานข้อมูล Google Sheet (Data Input Portal)
-                    </p>
-                    <p className="text-[10px] text-slate-500 leading-snug">
-                      หน้าเว็บนี้ใช้สำหรับ Input / อัปเดตข้อมูลเท่านั้น กดเพื่อสร้างหรือเชื่อมต่อ Google Sheet
-                    </p>
-                  </div>
-                </div>
+              <div className="mb-2 flex items-center justify-end">
                 <button
                   type="button"
                   onClick={() => void handleAdminConnectSheet()}
                   disabled={isAdminConnectingDb || syncConfig.status === 'syncing'}
-                  className="text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white px-3 py-1.5 rounded-xl transition shrink-0 cursor-pointer self-end sm:self-center shadow-2xs"
+                  title={
+                    isAdminConnectingDb || syncConfig.status === 'syncing'
+                      ? 'กำลังสร้างหรือเชื่อมต่อ Google Sheet...'
+                      : 'ยังไม่ได้เชื่อมต่อ Google Sheet • คลิกเพื่อสร้าง / เชื่อมต่อ Sheet'
+                  }
+                  aria-label="สร้างหรือเชื่อมต่อ Google Sheet"
+                  className="relative w-8 h-8 rounded-full bg-slate-50 hover:bg-emerald-50 border border-slate-300 hover:border-emerald-300 text-slate-600 hover:text-emerald-700 disabled:opacity-60 flex items-center justify-center shadow-xs transition active:scale-95 cursor-pointer"
                 >
-                  {isAdminConnectingDb || syncConfig.status === 'syncing'
-                    ? 'กำลังสร้าง/เชื่อม...'
-                    : 'สร้าง / เชื่อมต่อ Sheet'}
+                  <FileSpreadsheet
+                    className={`w-4 h-4 ${
+                      isAdminConnectingDb || syncConfig.status === 'syncing'
+                        ? 'animate-pulse text-amber-600'
+                        : ''
+                    }`}
+                  />
+                  <span
+                    className={`absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${
+                      isAdminConnectingDb || syncConfig.status === 'syncing'
+                        ? 'bg-amber-500 animate-pulse'
+                        : 'bg-rose-500'
+                    }`}
+                  />
                 </button>
               </div>
             )}

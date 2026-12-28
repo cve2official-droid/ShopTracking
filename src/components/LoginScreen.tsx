@@ -114,7 +114,7 @@ export const LoginScreen: React.FC = () => {
     try {
       const result = await login(activeSelectedUser.username, password);
       if (!result.success) {
-        setError(result.message || 'รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
+        setError(result.message || 'รหัสผ่านไม่ถูกต้อง');
       }
     } catch (err: any) {
       setError(err.message || 'เกิดข้อผิดพลาดในการตรวจสอบสิทธิ์');
@@ -322,7 +322,7 @@ export const LoginScreen: React.FC = () => {
                     key={b.id}
                     type="button"
                     onClick={() => handleSelectRole(branchUser.id)}
-                    className={`p-2.5 sm:p-3 rounded-2xl text-left border transition-all flex items-center space-x-3 relative group ${
+                    className={`min-h-[56px] px-3.5 py-2.5 sm:p-3 rounded-2xl text-left border transition-all flex flex-row items-center justify-start gap-3 relative group touch-manipulation active:scale-[0.98] ${
                       isSelected
                         ? 'bg-white border-amber-400 ring-2 ring-amber-400/40 shadow-sm text-slate-900'
                         : 'bg-white hover:bg-slate-50 hover:border-slate-300 border-slate-200 text-slate-700 shadow-2xs'
@@ -339,13 +339,13 @@ export const LoginScreen: React.FC = () => {
                     </div>
 
                     {/* Branch Info */}
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 text-left">
                       <div>
-                        <span className={`text-xs font-black tracking-wide ${isSelected ? 'text-amber-700' : 'text-slate-900'}`}>
+                        <span className={`text-sm sm:text-xs font-black tracking-wide leading-tight ${isSelected ? 'text-amber-700' : 'text-slate-900'}`}>
                           {b.code}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5 leading-snug">
+                      <p className="text-xs sm:text-[11px] text-slate-500 font-medium truncate mt-0.5 leading-snug">
                         {b.nameTh}
                       </p>
                     </div>

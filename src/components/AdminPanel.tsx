@@ -73,6 +73,7 @@ export const AdminPanel: React.FC = () => {
   const [newBranchId, setNewBranchId] = useState<string>('CMA');
   const [newPassword, setNewPassword] = useState('');
   const [userActionMsg, setUserActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [pendingDeleteUser, setPendingDeleteUser] = useState<{ id: string; username: string; name: string } | null>(null);
 
   // Password Policy Editing States (Admin only)
   const [isEditingAdminPass, setIsEditingAdminPass] = useState(false);
@@ -916,12 +917,9 @@ export const AdminPanel: React.FC = () => {
                             )}
                             {u.id !== 'usr-admin' ? (
                               <button
-                                onClick={() => {
-                                  if (confirm(`คุณต้องการลบผู้ใช้งาน ${u.username} หรือไม่?`)) {
-                                    deleteUser(u.id);
-                                  }
-                                }}
-                                className="p-1.5 hover:bg-rose-500/20 text-rose-400 rounded-lg transition"
+                                type="button"
+                                onClick={() => setPendingDeleteUser({ id: u.id, username: u.username, name: u.name })}
+                                className="p-1.5 hover:bg-rose-500/20 text-rose-400 rounded-lg transition cursor-pointer"
                                 title="ลบผู้ใช้"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1097,6 +1095,49 @@ export const AdminPanel: React.FC = () => {
         isOpen={showSyncModal}
         onClose={() => setShowSyncModal(false)}
       />
+
+      {/* In-App Delete User Confirmation Modal */}
+      {pendingDeleteUser && (
+        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div className="bg-white border-2 border-amber-300 rounded-2xl max-w-sm w-full p-5 shadow-2xl text-slate-900 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-black text-slate-900">ยืนยันการลบผู้ใช้งาน</h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  คุณต้องการลบผู้ใช้งาน <strong className="text-slate-900">“{pendingDeleteUser.name}”</strong> ({pendingDeleteUser.username}) ออกจากระบบหรือไม่?
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-amber-100">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteUser(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const deletedUsername = pendingDeleteUser.username;
+                  deleteUser(pendingDeleteUser.id);
+                  setPendingDeleteUser(null);
+                  setUserActionMsg({ type: 'success', text: `ลบผู้ใช้งาน "${deletedUsername}" เรียบร้อยแล้ว` });
+                  setTimeout(() => setUserActionMsg(null), 3500);
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>ยืนยันลบผู้ใช้</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

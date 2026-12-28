@@ -9,6 +9,7 @@ import {
 } from './firebaseAuth';
 import {
   ensureDriveFolders,
+  ensureAllBranchDriveFolders,
   findSpreadsheetByName,
   getDriveFolderUrl,
   getMimeTypeForFile,
@@ -241,6 +242,14 @@ export const findOrCreateMasterSpreadsheet = async (
   const folders = await ensureDriveFolders(accessToken);
   const driveFolderId = folders.rootFolderId;
   const driveFolderUrl = getDriveFolderUrl(driveFolderId) || 'https://drive.google.com';
+
+  // Ensure all 6 branch folders (CMA, CMI, CRI, LPG, PNL, NKW) exist under SitePhotos folder
+  try {
+    await ensureAllBranchDriveFolders(accessToken, folders.photosFolderId);
+  } catch (err) {
+    if (err instanceof GoogleAuthExpiredError) throw err;
+    console.warn('Branch Drive folder initialization warning:', err);
+  }
 
   // 3a. Try explicit preferred ID or saved spreadsheet ID
   const candidateId = preferredSpreadsheetId?.trim() || getStoredSpreadsheetId();
@@ -928,10 +937,7 @@ export const checkOnlineAuthFromGoogleSheet = async (
         if (password !== undefined && password.trim() !== expectedPass) {
           return {
             success: false,
-            message:
-              role === 'admin'
-                ? 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน Admin เริ่มต้นคือ admin1234)'
-                : 'รหัสผ่านไม่ถูกต้อง (รหัสผ่าน User เริ่มต้นคือ 1234)',
+            message: 'รหัสผ่านไม่ถูกต้อง',
           };
         }
 

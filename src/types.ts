@@ -21,6 +21,9 @@ export interface SitePhotoItem {
   driveViewLink?: string;
   fileName?: string;
   mimeType?: string;
+  uploadedAt?: string;   // วันที่และเวลาที่อัปโหลด (เช่น "24/12/2569 19:20 น.")
+  uploadedDate?: string; // วันที่ (DD/MM/YYYY พ.ศ.)
+  branchId?: string;     // รหัสสาขาที่อัปโหลด
 }
 
 export interface StoreFitting {

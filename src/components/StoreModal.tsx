@@ -716,6 +716,21 @@ export const StoreModal: React.FC<StoreModalProps> = ({
                 photos={sitePhotos}
                 maxPhotos={6}
                 theme="emerald"
+                branchId={selectedBranch}
+                storeId={initialStore?.id}
+                onAutoSavePhotos={(allPhotos) => {
+                  if (initialStore) {
+                    const first = allPhotos[0];
+                    updateStore(initialStore.id, {
+                      sitePhotos: allPhotos.slice(0, 6),
+                      sitePhotoUrl: first?.url,
+                      sitePhotoDriveFileId: first?.driveFileId,
+                      sitePhotoDriveViewLink: first?.driveViewLink,
+                      sitePhotoFileName: first?.fileName,
+                      sitePhotoMimeType: first?.mimeType,
+                    });
+                  }
+                }}
                 onPhotosChange={(nextPhotos) => {
                   const trimmed = nextPhotos.slice(0, 6);
                   setSitePhotos(trimmed);
@@ -776,6 +791,9 @@ export const StoreModal: React.FC<StoreModalProps> = ({
           onClose();
         }}
         data={submissionModalData}
+        title={initialStore ? 'แก้ไขข้อมูลร้านค้าเรียบร้อยแล้ว' : 'เพิ่มร้านค้าเรียบร้อยแล้ว'}
+        autoCloseSeconds={5}
+        autoCloseLabel="กลับไปหน้า Progress"
       />
     </div>
   );
